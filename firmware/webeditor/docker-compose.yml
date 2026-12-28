@@ -1,0 +1,23 @@
+services:
+  rofs-editor:
+    build:
+      context: ..
+      dockerfile: webeditor/Dockerfile
+    image: rofs-editor:latest
+    container_name: rofs-editor
+    # Rootless Docker (this machine): container root = your host user, so files in workspace/
+    # end up owned by you. With classic rootful Docker use: ROFS_USER=1000:1000 docker compose up -d
+    user: "${ROFS_USER:-0:0}"
+    ports:
+      - "127.0.0.1:8626:8626"        # local only: the editor has no login
+    volumes:
+      - ../workspace:/workspace       # projects (unpacked files, builds)
+      - ..:/firmware:ro               # .fpsx files offered in "New project"
+      # restyled lock screen (lockscreen.py): patch scripts and the DLL from `make secuistyle`
+      - ../lockscreen:/secuistyle/src:ro
+      - ../../build/secuistyle:/secuistyle/build:ro
+      # Docker socket: lets the editor compile secuistyle.dll in the nokia-qt image when its source
+      # changed. Anything holding it controls Docker on this machine; the port above is local only.
+      # Rootless default; with rootful Docker use DOCKER_SOCK_HOST=/var/run/docker.sock
+      - ${DOCKER_SOCK_HOST:-${XDG_RUNTIME_DIR:-/run/user/1000}/docker.sock}:/var/run/docker.sock
+    restart: unless-stopped

@@ -1,0 +1,940 @@
+Changes to https://github.com/HarbourMasters/PaperBoat.git for the Nokia E7.
+Base commit: 9dc47846b1a65775787e1b96f0252b0872a143ca
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: CC0-1.0 (only our own lines are stored)
+
+file src/audio/core/system.c
+base 56d6d27e33af8f1aeb7b06310fb255022619480cbda68447e13f82b85ce8097d
+result d3e043cf59e07b4532fb012affe87ef34a782abd285beeea80562e35fd8bf469
+a1 4
+#ifdef E7PROF
+void e7prof_mark_audio_begin(void);
+void e7prof_mark_audio_end(void);
+#endif
+d127 1
+a187 3
+#ifdef E7PROF
+                e7prof_mark_audio_begin();
+#endif
+a188 3
+#ifdef E7PROF
+                e7prof_mark_audio_end();
+#endif
+file src/battle/action_cmd.c
+base c66f7fb86249395e552ebaca3053c014af811876b80eb4e514094e5effde9887
+result 2886570ccf169d0791f1407814cb4e6bb6df92b2af54f2f95c3b7395d1b8e1cb
+a369 6
+#ifdef TARGET_E7
+// E7: the button sprites drawn in between show the bound keys (hud_element.c)
+void e7_hud_key_labels_begin(void);
+void e7_hud_key_labels_end(void);
+#endif
+
+a370 3
+#ifdef TARGET_E7
+    e7_hud_key_labels_begin();
+#endif
+a442 3
+#ifdef TARGET_E7
+    e7_hud_key_labels_end();
+#endif
+file src/battle/popup_messages.c
+base 84ee68c9bc0feb92046523b947a2b94ad20834e0da501c30809ebd2a3c914e3e
+result e4dc1ad4918a25a45f4aaf31bc7fabdf5577f1c2aa2a23da2b3ef973762884ac
+a1274 6
+#ifdef TARGET_E7
+// E7: the button sprites drawn in between show the bound keys (hud_element.c)
+void e7_hud_key_labels_begin(void);
+void e7_hud_key_labels_end(void);
+#endif
+
+a1280 3
+#ifdef TARGET_E7
+    e7_hud_key_labels_begin();
+#endif
+a1621 3
+#ifdef TARGET_E7
+    e7_hud_key_labels_end();
+#endif
+file src/effect_utils.c
+base 4f12c71a7855c956906886d00d948a5a1b936b5fe9df27b325fc4fa385dc0209
+result 85b2b2e37f2ed1ac88aa30f24c1acfdcc7bbbcc06f049497d655789e6ad02763
+a6 9
+#ifdef TARGET_E7
+// Symbian: data can't hold the address of a DLL import (libm's sqrtf); local
+// definitions stand in. atan2 here is the game's own (it isn't libm's).
+static f32 e7_sqrtf(f32 x) {
+    return sqrtf(x);
+}
+#define sqrtf e7_sqrtf
+#endif
+
+a15 3
+#ifdef TARGET_E7
+#undef sqrtf
+#endif
+file src/filemenu/filemenu_main.c
+base 6bcdbe51cc2cce3d36787d0054774d46dcf6c91afe86f2c9d02ad1d825c90274
+result 931de2ff18a80cc6ac3f4cdbf860f20f56c6be45120a9f2533014f4c138e0046
+a391 26
+#ifdef TARGET_E7
+s32 e7_msg_key_label(const char* action, u8* out, s32 max);
+void e7_draw_key_label(const u8* chars, s32 len, s32 centerX, s32 centerY, f32 scale, s32 opacity, s32 palette);
+
+// E7: the "[Z] Stereo" / "[R] Mono" sprites carry the N64 button; while the
+// keyboard is in use they are drawn as "<key> Stereo" text instead (English)
+static b32 e7_filemenu_option_label(const char* action, const char* word, s32 x, s32 y, b32 on, s32 opacity) {
+    u8 chars[24];
+    s32 n;
+
+    if (gCurrentLanguage != 0) {
+        return 0;
+    }
+    n = e7_msg_key_label(action, chars, 8);
+    if (n <= 0) {
+        return 0;
+    }
+    chars[n++] = MSG_CHAR_READ_SPACE;
+    for (; *word != '\0' && n < 20; word++) {
+        chars[n++] = (u8)(*word - 0x20);
+    }
+    e7_draw_key_label(chars, n, x, y, 1.0f, opacity, on ? MSG_PAL_WHITE : MSG_PAL_STANDARD);
+    return 1;
+}
+#endif
+
+a397 6
+#ifdef TARGET_E7
+    if (e7_filemenu_option_label("z", "Stereo", baseX + 34, baseY + 10,
+                                 gGameStatusPtr->soundOutputMode == SOUND_OUT_STEREO, opacity)) {
+        return;
+    }
+#endif
+a412 6
+#ifdef TARGET_E7
+    if (e7_filemenu_option_label("r", "Mono", baseX + 34, baseY + 10,
+                                 gGameStatusPtr->soundOutputMode == SOUND_OUT_MONO, opacity)) {
+        return;
+    }
+#endif
+file src/heaps2.c
+base 8f06ce6ca2c0e58d7bfaa937e596b34e7706d704fd13b4756edb7eb382ab27c5
+result a686efc4f7ac24b0fc00af3b9f3b038aba1ec711b82f3cd055c1f2434a0ced79
+d6 2
+a7 2
+BSS u8 WorldEntityHeapBase[0x10] __attribute__((aligned(16)));
+BSS u8 heap_collisionHead[COLLISION_HEAP_SIZE] __attribute__((aligned(16)));
+d9 1
+a9 1
+BSS u8 heap_battleHead[BATTLE_HEAP_SIZE] __attribute__((aligned(16)));
+file src/heaps3.c
+base e708b6a563ff212a5d7484973c91a384f529e2741d6faf51fe16921863019fd5
+result ef566fc5f6465fee23aec533640eee6ec5cebfecdec49c2ce7cc3f8a2a228f84
+d3 2
+a4 2
+BSS u8 heap_generalHead[GENERAL_HEAP_SIZE] __attribute__((aligned(16)));
+BSS u8 heap_spriteHead[SPRITE_HEAP_SIZE] __attribute__((aligned(16)));
+file src/hud_element.c
+base 0eb995bc66d9a0b04ac1656d758ccf829428845095be5edb37433f9398a9b3cb
+result a685a18535bd85f2ed17c7659ff9e03da6d7a463421eb9431269b0e0add3011f
+a1863 152
+#ifdef TARGET_E7
+// E7: while the keyboard is in use, the button sprites of the action commands,
+// the battle tips and the pause tutorial show the bound key instead: between
+// e7_hud_key_labels_begin/end, a drawn button sprite is replaced by its key's
+// label (stick sprites keep the stick and get the label underneath), drawn at
+// the end so the meters and frames under it don't cover it
+s32 e7_msg_key_label(const char* action, u8* out, s32 max);
+void e7_draw_key_label(const u8* chars, s32 len, s32 centerX, s32 centerY, f32 scale, s32 opacity, s32 palette);
+
+extern HudScript HES_AButton, HES_AButtonDown, HES_MashAButton, HES_PressAButton, HES_SlowlyPressAButton,
+    HES_SlowlyMashAButton;
+extern HudScript HES_BButton, HES_BButtonHeld, HES_MashBButton1, HES_MashBButton2, HES_PressBButton;
+extern HudScript HES_CUpButton, HES_CUpButtonHeld, HES_MashCUpButton;
+extern HudScript HES_CDownButton, HES_CDownButtonHeld, HES_MashCDownButton1, HES_MashCDownButton2,
+    HES_PressCDownButton;
+extern HudScript HES_CLeftButton, HES_CLeftButtonHeld, HES_MashCLeftButton;
+extern HudScript HES_CRightButton, HES_CRightButtonHeld, HES_MashCRightButton1, HES_MashCRightButton2;
+extern HudScript HES_StartButton, HES_StartButtonDown, HES_MashStartButton, HES_PressStartButton,
+    HES_StartButtonText;
+extern HudScript HES_StickHoldLeft, HES_StickMashLeft, HES_StickTapLeft, HES_StickTapRight, HES_StickHoldDown,
+    HES_StickMashDown, HES_StickTapDown, HES_StickSlowlyTapDown;
+
+typedef struct E7HudKey {
+    HudScript* script;
+    const char* action;
+    s8 palette; // -1: a stick sprite, kept, the label goes under it
+} E7HudKey;
+
+// the label colours are the sprites' colours lit toward white (the sprites'
+// letters are white on the coloured buttons)
+static const E7HudKey sE7HudKeys[] = {
+    { &HES_AButton, "a", MSG_PAL_TEAL }, { &HES_AButtonDown, "a", MSG_PAL_TEAL },
+    { &HES_MashAButton, "a", MSG_PAL_TEAL }, { &HES_PressAButton, "a", MSG_PAL_TEAL },
+    { &HES_SlowlyPressAButton, "a", MSG_PAL_TEAL }, { &HES_SlowlyMashAButton, "a", MSG_PAL_TEAL },
+    { &HES_BButton, "b", MSG_PAL_LIME }, { &HES_BButtonHeld, "b", MSG_PAL_LIME },
+    { &HES_MashBButton1, "b", MSG_PAL_LIME }, { &HES_MashBButton2, "b", MSG_PAL_LIME },
+    { &HES_PressBButton, "b", MSG_PAL_LIME },
+    { &HES_CUpButton, "cup", MSG_PAL_YELLOW }, { &HES_CUpButtonHeld, "cup", MSG_PAL_YELLOW },
+    { &HES_MashCUpButton, "cup", MSG_PAL_YELLOW },
+    { &HES_CDownButton, "cdown", MSG_PAL_YELLOW }, { &HES_CDownButtonHeld, "cdown", MSG_PAL_YELLOW },
+    { &HES_MashCDownButton1, "cdown", MSG_PAL_YELLOW }, { &HES_MashCDownButton2, "cdown", MSG_PAL_YELLOW },
+    { &HES_PressCDownButton, "cdown", MSG_PAL_YELLOW },
+    { &HES_CLeftButton, "cleft", MSG_PAL_YELLOW }, { &HES_CLeftButtonHeld, "cleft", MSG_PAL_YELLOW },
+    { &HES_MashCLeftButton, "cleft", MSG_PAL_YELLOW },
+    { &HES_CRightButton, "cright", MSG_PAL_YELLOW }, { &HES_CRightButtonHeld, "cright", MSG_PAL_YELLOW },
+    { &HES_MashCRightButton1, "cright", MSG_PAL_YELLOW }, { &HES_MashCRightButton2, "cright", MSG_PAL_YELLOW },
+    { &HES_StartButton, "start", MSG_PAL_PINK }, { &HES_StartButtonDown, "start", MSG_PAL_PINK },
+    { &HES_MashStartButton, "start", MSG_PAL_PINK }, { &HES_PressStartButton, "start", MSG_PAL_PINK },
+    { &HES_StickHoldLeft, "left", -1 }, { &HES_StickMashLeft, "left", -1 }, { &HES_StickTapLeft, "left", -1 },
+    { &HES_StickTapRight, "right", -1 }, { &HES_StickHoldDown, "down", -1 }, { &HES_StickMashDown, "down", -1 },
+    { &HES_StickTapDown, "down", -1 }, { &HES_StickSlowlyTapDown, "down", -1 },
+};
+
+typedef struct E7HudLabel {
+    s16 x, y;
+    u8 opacity;
+    s8 palette;
+    u8 len;
+    u8 chars[8];
+    f32 scale;
+} E7HudLabel;
+
+static E7HudLabel sE7HudLabels[8];
+static s32 sE7HudLabelCount;
+static s32 sE7HudLabelsOn;
+
+void e7_hud_key_labels_begin(void) {
+    sE7HudLabelsOn = true;
+    sE7HudLabelCount = 0;
+}
+
+void e7_hud_key_labels_end(void) {
+    s32 i;
+
+    sE7HudLabelsOn = false;
+    for (i = 0; i < sE7HudLabelCount; i++) {
+        E7HudLabel* l = &sE7HudLabels[i];
+        e7_draw_key_label(l->chars, l->len, l->x, l->y, l->scale, l->opacity, l->palette);
+    }
+    sE7HudLabelCount = 0;
+}
+
+// true: the sprite is replaced by a label, don't draw it
+static s32 e7_hud_key_label(HudElement* elem) {
+    E7HudLabel* l;
+    const E7HudKey* key = nullptr;
+    s32 sizeX, sizeY, cx, cy;
+    u32 i;
+
+    if (!sE7HudLabelsOn) {
+        return false;
+    }
+    if (elem->anim == &HES_StartButtonText) {
+        // the "START" lettering over the Start button: goes with its label
+        u8 chars[8];
+        return e7_msg_key_label("start", chars, 8) > 0;
+    }
+    for (i = 0; i < ARRAY_COUNT(sE7HudKeys); i++) {
+        if (elem->anim == sE7HudKeys[i].script) {
+            key = &sE7HudKeys[i];
+            break;
+        }
+    }
+    if (key == nullptr || sE7HudLabelCount >= ARRAY_COUNT(sE7HudLabels)) {
+        return false;
+    }
+    l = &sE7HudLabels[sE7HudLabelCount];
+    l->len = e7_msg_key_label(key->action, l->chars, 8);
+    if (l->len == 0) {
+        return false;
+    }
+
+    if (elem->flags & HUD_ELEMENT_FLAG_RESIZING) {
+        sizeX = elem->dynamicSize.x;
+        sizeY = elem->dynamicSize.y;
+    } else if (elem->flags & HUD_ELEMENT_FLAG_SCALED) {
+        sizeX = elem->sizeX;
+        sizeY = elem->sizeY;
+    } else if (elem->flags & HUD_ELEMENT_FLAG_CUSTOM_SIZE) {
+        sizeX = elem->customDrawSize.x;
+        sizeY = elem->customDrawSize.y;
+    } else {
+        sizeX = HudElemSizes[elem->drawSizePreset].width;
+        sizeY = HudElemSizes[elem->drawSizePreset].height;
+    }
+    cx = elem->worldPosOffset.x + elem->renderPosX + elem->screenPosOffset.x * 1024 / elem->widthScale;
+    cy = elem->worldPosOffset.y + elem->renderPosY + elem->screenPosOffset.y * 1024 / elem->heightScale;
+    (void)sizeX;
+
+    // the button's lettering is about half the sprite's height (the sprites
+    // have a shadow under the button); 16 px font cells
+    l->scale = sizeY / 20.0f;
+    l->opacity = (elem->flags & HUD_ELEMENT_FLAG_TRANSPARENT) ? elem->opacity : 255;
+    l->palette = key->palette;
+    l->x = cx;
+    l->y = cy - sizeY / 16;
+    if (key->palette < 0) {
+        // the stick stays; the label below it, white
+        if (sizeY < 32) {
+            return false; // the small tip-box sticks: no room under them
+        }
+        l->scale = 1.0f;
+        l->palette = MSG_PAL_WHITE;
+        l->y = cy + sizeY / 2 + 6;
+        sE7HudLabelCount++;
+        return false;
+    }
+    sE7HudLabelCount++;
+    return true;
+}
+#endif
+
+a1892 5
+#ifdef TARGET_E7
+            if (e7_hud_key_label(elem)) {
+                // replaced by the key's label
+            } else
+#endif
+file src/is_debug.c
+base 7d4341711157cea9c51efa23529c2607adfadc7feb3916eb2c374f21f142d3f9
+result 9ce638734b149e3d4e6045627c60cade6ee7dc7f0699894a026877db9a9c574d
+a123 37
+#ifdef TARGET_E7
+    // stderr goes nowhere on the phone: keep the message next to the game data
+    {
+        FILE* f = fopen("crash.txt", "a");
+        if (f != NULL) {
+            fprintf(f, "PANIC: %s (called from %p)\n", message, __builtin_return_address(0));
+            {
+                extern u8 heap_generalHead[];
+                HeapNode* n = (HeapNode*) (((uintptr_t) heap_generalHead + 15) & ~(uintptr_t) 15);
+                u32 used = 0, freeTotal = 0, freeMax = 0, blocks = 0;
+                fprintf(f, "general heap: head=%p sizeof(HeapNode)=%d capacity=%u\n", (void*) n, (int) sizeof(HeapNode), n->capacity);
+                for (; n != NULL && blocks < 20000; n = n->next, blocks++) {
+                    if (n->allocated) {
+                        used += n->length;
+                    } else {
+                        freeTotal += n->length;
+                        if (n->length > freeMax) {
+                            freeMax = n->length;
+                        }
+                    }
+                    if (blocks < 40) {
+                        fprintf(f, "  blk %u: len=0x%x alloc=%d id=%u\n", blocks, n->length, n->allocated, n->entryID);
+                    }
+                }
+                fprintf(f, "blocks=%u used=0x%x free=0x%x largestFree=0x%x\n", blocks, used, freeTotal, freeMax);
+                {
+                    extern u8 heap_battleHead[];
+                    HeapNode* b = (HeapNode*) (((uintptr_t) heap_battleHead + 15) & ~(uintptr_t) 15);
+                    fprintf(f, "context=%d battle heap: len=0x%x alloc=%d next=%p cap=0x%x sizeof(VirtualEntity)=%d\n",
+                            (int) gGameStatusPtr->context, b->length, b->allocated, (void*) b->next, b->capacity,
+                            (int) sizeof(VirtualEntity));
+                }
+            }
+            fclose(f);
+        }
+    }
+#endif
+file src/main.c
+base b68f921acd28d83b44303444ad6655a970b359795c379f1ad558e8e642f01583
+result 0d61ad0689281b35537aacaa87362b057a871fc8223e68c6dcce03939bbbacae
+a97 11
+#ifdef E7PROF
+// section markers for the qemu instruction-count profile (e7/prof)
+void e7prof_mark_game_begin(void);
+void e7prof_mark_game_end(void);
+void e7prof_mark_dl_begin(void);
+void e7prof_mark_dl_end(void);
+#define E7PROF_MARK(n) e7prof_mark_##n()
+#else
+#define E7PROF_MARK(n)
+#endif
+
+a121 1
+            E7PROF_MARK(game_begin);
+a122 1
+            E7PROF_MARK(game_end);
+a126 1
+                E7PROF_MARK(dl_begin);
+a128 1
+                E7PROF_MARK(dl_end);
+file src/msg.c
+base 3642cf1763654dfb6c5337a8ce29eddca936e1ba398c02e6785b3c42a614ef9f
+result c0cbb6fc34294a16b2ddd122b61d5adf69e16772098dcfe6fa427f5ce223a3ac
+a179 39
+#ifdef TARGET_E7
+// E7: while the keyboard is in use, the button glyphs in the text (A, B, L, R,
+// Z, C-buttons, Start) become the labels of the keys bound to them. The swap
+// happens where the text is measured and copied to the print buffer, so box
+// widths and the per-char widths of the proportional font stay right.
+int e7fe_button_label(const char* action, char* out, int max);
+
+// the key bound to a frontend action as font chars (ASCII - 0x20 in the normal
+// and menu fonts); 0 when the N64 button stays
+s32 e7_msg_key_label(const char* action, u8* out, s32 max) {
+    char label[8];
+    s32 n = e7fe_button_label(action, label, 6);
+    s32 k;
+
+    while (n > 0 && label[n - 1] == ' ') {
+        n--;
+    }
+    if (n <= 0 || n >= max) {
+        return 0;
+    }
+    for (k = 0; k < n; k++) {
+        if (label[k] < ' ' || label[k] > '~') {
+            return 0;
+        }
+        out[k] = label[k] == ' ' ? MSG_CHAR_READ_SPACE : (u8)(label[k] - 0x20);
+    }
+    return n;
+}
+
+static s32 e7_msg_glyph_label(u8 c, s32 font, u8* out) {
+    static const char* sActions[] = { "a", "b", "l", "r", "z", "cup", "cdown", "cleft", "cright", "start" };
+
+    if (c < MSG_CHAR_BUTTON_A || c > MSG_CHAR_BUTTON_START || font > MSG_FONT_MENU) {
+        return 0;
+    }
+    return e7_msg_key_label(sActions[c - MSG_CHAR_BUTTON_A], out, 8);
+}
+#endif
+
+a1257 15
+#ifdef TARGET_E7
+                {
+                    u8 e7Label[8];
+                    s32 e7Len = e7_msg_glyph_label(c, printer->font, e7Label);
+
+                    // all but the last label char here; the last one goes on as c
+                    if (e7Len > 0 && (printBuf - printer->printBuffer) + e7Len < PRINT_BUFFER_SIZE - 8) {
+                        s32 k;
+                        for (k = 0; k < e7Len - 1; k++) {
+                            *printBuf++ = e7Label[k] == MSG_CHAR_READ_SPACE ? MSG_CHAR_PRINT_SPACE : e7Label[k];
+                        }
+                        c = e7Label[e7Len - 1];
+                    }
+                }
+#endif
+a1890 15
+#ifdef TARGET_E7
+                {
+                    u8 e7Label[8];
+                    s32 e7Len = e7_msg_glyph_label(c, font, e7Label);
+
+                    if (e7Len > 0) {
+                        s32 k;
+                        for (k = 0; k < e7Len; k++) {
+                            lineWidth += msg_get_print_char_width(e7Label[k], font, varIndex, scale, 0, 1);
+                        }
+                        charCount += e7Len;
+                        break;
+                    }
+                }
+#endif
+a2021 54
+
+#ifdef TARGET_E7
+// E7: a key label (font chars from e7_msg_key_label) centred on (centerX,
+// centerY), drawn like draw_msg; it stands in for a button sprite, so it is
+// drawn bold like the sprite's lettering: twice 1 px apart, the first pass
+// with the drop shadow
+void e7_draw_key_label(const u8* chars, s32 len, s32 centerX, s32 centerY, f32 scale, s32 opacity, s32 palette) {
+    MessagePrintState printer;
+    u8 buf[24];
+    s32 packed;
+    s32 width = 1;
+    s32 n = 0;
+    s32 k;
+    s32 pass;
+
+    if (len <= 0 || len > 12) {
+        return;
+    }
+    scale = scale < 1.0f ? 1.0f : (scale > 3.0f ? 3.0f : scale);
+    packed = ((s32)scale << 4) | ((s32)((scale - (s32)scale) * 16.0f) & 0xF);
+    scale = (packed >> 4) + (packed & 0xF) * 0.0625f;
+
+    buf[n++] = MSG_CHAR_READ_FUNCTION;
+    buf[n++] = MSG_READ_FUNC_SIZE;
+    buf[n++] = packed;
+    buf[n++] = packed;
+    for (k = 0; k < len; k++) {
+        buf[n++] = chars[k];
+        width += msg_get_print_char_width(chars[k], 0, 0, scale, 0, 1);
+    }
+    buf[n++] = MSG_CHAR_READ_END;
+
+    for (pass = 0; pass < 2; pass++) {
+        initialize_printer(&printer, 1, 0);
+        printer.srcBuffer = buf;
+        n = 0;
+        printer.printBuffer[n++] = MSG_CHAR_PRINT_FUNCTION;
+        printer.printBuffer[n++] = MSG_PRINT_FUNC_COLOR;
+        printer.printBuffer[n++] = palette;
+        if (pass == 0) {
+            printer.printBuffer[n++] = MSG_CHAR_PRINT_FUNCTION;
+            printer.printBuffer[n++] = MSG_PRINT_FUNC_START_FX;
+            printer.printBuffer[n++] = MSG_FX_DROP_SHADOW;
+        }
+        printer.printBufferPos += n;
+
+        msg_copy_to_print_buffer(&printer, 10000, 1);
+        FrameInterpolation_RecordOpenChild("e7_key_label", pass);
+        appendGfx_message(&printer, (s16)(centerX - width / 2 + pass), (s16)(centerY - (s32)(8.0f * scale)), 0, 0,
+                          opacity < 0xFF ? 1 : 0, opacity & 0xFF);
+        FrameInterpolation_RecordCloseChild();
+    }
+}
+#endif
+file src/pause/pause_main.c
+base 0ba3a7c647fadcfce811aa39f35e53971a14db8d5a03c451978e84859fb531e7
+result dbc852e9c72e7eb795abe6fdf553cd9215f6790f7e814a08f12b7670adde2680
+a512 6
+#ifdef TARGET_E7
+// E7: the button sprites drawn in between show the bound keys (hud_element.c)
+void e7_hud_key_labels_begin(void);
+void e7_hud_key_labels_end(void);
+#endif
+
+a587 3
+#ifdef TARGET_E7
+    e7_hud_key_labels_begin();
+#endif
+a596 3
+#ifdef TARGET_E7
+    e7_hud_key_labels_end();
+#endif
+file src/port/DevTools/ThreadWatchdog.cpp
+base cba84d8f4055dbbd14e5bcf68d50f5b7bf9f3077576c8d34ef52f7d555caf289
+result 699d60d29f356038961d4f1a89d3777c00aec7ec19283d0e00bf26e33865cfbd
+a358 1
+    E7_NAME_THREAD("pbwatch");
+a455 4
+#ifdef TARGET_E7
+    // developer stall detector; it faults on the phone and isn't wanted there
+    return;
+#endif
+a458 1
+    E7_TRY
+a459 1
+    E7_CATCH("watchdog create")
+file src/port/Engine.cpp
+base b3d2c67c852876aaf69f7388172fa94b4b5a5abf8b1b0b437562ee34134d946a
+result 51d3d550c22df99173054915c46b3c29a6938e0e7e8e6f9abb10d39c73897c40
+a3 1
+#ifndef TARGET_E7
+a4 1
+#endif
+a15 1
+#ifndef TARGET_E7
+a16 1
+#endif
+a231 9
+#ifdef TARGET_E7
+    // The phone doesn't show the ImGui menus (the Qt frontend has its own), but
+    // ImGui bakes every face into one RGBA atlas; six faces cost megabytes of GPU
+    // memory. ImGui's built-in font is enough.
+    fontMono = CreateFontWithSize(13.0f, "");
+    fontMonoLarger = fontMonoLargest = fontStandard = fontStandardLarger = fontStandardLargest = fontMono;
+    ImGui::GetIO().FontDefault = fontMono;
+    if (false) {
+#else
+a232 1
+#endif
+a379 9
+#ifdef TARGET_E7
+    // No ROM extraction on the phone: pm64.o2r is generated on a PC (e7/README.md)
+    // and the Qt frontend checks for it before the game starts.
+    if (!AnyRomArchiveExists()) {
+        SPDLOG_ERROR("pm64.o2r missing");
+        _Exit(1);
+    }
+}
+#else
+a838 1
+#endif // TARGET_E7
+file src/port/Game.cpp
+base f250e24af96f61acd2ae23fc935a628d1f61e02b8876665bd8b2092a2a79bee2
+result 96ca4e9fab153ff716f9d0f77aa6d38619318c9af7a1b9da4a4972b738d08d38
+a153 6
+#ifdef TARGET_E7
+            // wait for the game's next frame instead of polling every 1 ms (Symbian
+            // rounds sleeps up to its 1/64 s tick, which delayed each frame); 8 ms
+            // keeps input and window events serviced while the game is busy
+            OS_SpWaitPendingTask(8);
+#else
+a154 1
+#endif
+file src/port/audio/mixer.c
+base 7d9ccdc459b4d307f903ea41b11b8f71d3c0dfb28fa74f58f06d27bf4e771eb1
+result 6efd10a2c76510952fbf0403c5a1143fa6d9e8973316f7992e45f7a37e6554bd
+a20 16
+// ARMv6 SIMD (Nokia E7's ARM11): two s16 samples per 32-bit register, with
+// saturating 16-bit adds (qadd16/qsub16) and dual 16x16 multiply-accumulate
+// (smlad). The kernels below give the same bits as the generic C; each falls
+// back to it for unaligned buffers or gains it can't represent.
+#if !HAS_SSE41 && !HAS_NEON && defined(__ARM_FEATURE_SIMD32) && defined(__ARM_FEATURE_DSP) && \
+    !defined(MIXER_NO_ARMV6)
+#include <arm_acle.h>
+#define HAS_ARMV6 1
+typedef int32_t __attribute__((may_alias)) a6word; // little-endian: low half = first sample
+static inline int a6_aligned(const void* a, const void* b) {
+    return (((uintptr_t) a | (uintptr_t) b) & 3) == 0;
+}
+#else
+#define HAS_ARMV6 0
+#endif
+
+a576 69
+    // Steady envelope (both rates 0, the common case for held notes): the gains
+    // are the same for every sample, and a zero dry or wet volume adds exactly
+    // nothing. Same results as the loop below, without its per-sample envelope
+    // and the two dead outputs (the E7's ARM11 spends ~1.5 ms/frame in here).
+    if (rate[0] == 0 && rate[1] == 0) {
+        int16_t vol[2];
+        for (int j = 0; j < 2; ++j) {
+            if (t[j] <= tgt[j]) {
+                t[j] = tgt[j];
+            }
+            vol[j] = t[j] >> 16;
+        }
+        const int32_t g0 = clamp16((vol[0] * voldry + 0x4000) >> 15);
+        const int32_t g1 = clamp16((vol[1] * voldry + 0x4000) >> 15);
+        const int32_t g2 = clamp16((vol[0] * volwet + 0x4000) >> 15);
+        const int32_t g3 = clamp16((vol[1] * volwet + 0x4000) >> 15);
+        int16_t* const d0 = dry[0];
+        int16_t* const d1 = dry[1];
+        int16_t* const w0 = wet[0];
+        int16_t* const w1 = wet[1];
+#if HAS_ARMV6
+        // (s * g) >> 15 == smlaw(2g, s, 0): (32 x 16 bit) >> 16, both rounding down;
+        // a gain of -0x8000 could give +0x8000, which no longer fits a lane
+        if ((nsamples & 1) == 0 && g0 != -0x8000 && g1 != -0x8000 && g2 != -0x8000 && g3 != -0x8000 &&
+            a6_aligned(in, d0) && a6_aligned(d1, w0) && a6_aligned(w1, w1)) {
+            const a6word* inw = (const a6word*) in;
+            const int n = nsamples / 2;
+            if (g0 != 0 || g1 != 0) {
+                a6word* o0 = (a6word*) d0;
+                a6word* o1 = (a6word*) d1;
+                for (int i = 0; i < n; ++i) {
+                    const int32_t x = inw[i];
+                    const uint32_t p0 = ((uint32_t) __smlawb(g0 * 2, x, 0) & 0xffff) | ((uint32_t) __smlawt(g0 * 2, x, 0) << 16);
+                    const uint32_t p1 = ((uint32_t) __smlawb(g1 * 2, x, 0) & 0xffff) | ((uint32_t) __smlawt(g1 * 2, x, 0) << 16);
+                    o0[i] = __qadd16(o0[i], (int32_t) p0);
+                    o1[i] = __qadd16(o1[i], (int32_t) p1);
+                }
+            }
+            if (g2 != 0 || g3 != 0) {
+                a6word* o2 = (a6word*) w0;
+                a6word* o3 = (a6word*) w1;
+                for (int i = 0; i < n; ++i) {
+                    const int32_t x = inw[i];
+                    const uint32_t p2 = ((uint32_t) __smlawb(g2 * 2, x, 0) & 0xffff) | ((uint32_t) __smlawt(g2 * 2, x, 0) << 16);
+                    const uint32_t p3 = ((uint32_t) __smlawb(g3 * 2, x, 0) & 0xffff) | ((uint32_t) __smlawt(g3 * 2, x, 0) << 16);
+                    o2[i] = __qadd16(o2[i], (int32_t) p2);
+                    o3[i] = __qadd16(o3[i], (int32_t) p3);
+                }
+            }
+            goto save;
+        }
+#endif
+        if (g0 != 0 || g1 != 0) {
+            for (int i = 0; i < nsamples; ++i) {
+                const int32_t s = in[i];
+                d0[i] = clamp16(d0[i] + ((s * g0) >> 15));
+                d1[i] = clamp16(d1[i] + ((s * g1) >> 15));
+            }
+        }
+        if (g2 != 0 || g3 != 0) {
+            for (int i = 0; i < nsamples; ++i) {
+                const int32_t s = in[i];
+                w0[i] = clamp16(w0[i] + ((s * g2) >> 15));
+                w1[i] = clamp16(w1[i] + ((s * g3) >> 15));
+            }
+        }
+        goto save;
+    }
+
+a608 1
+save:
+a629 26
+#if HAS_ARMV6
+    if (a6_aligned(in, out)) {
+        a6word* o = (a6word*) out;
+        const a6word* n = (const a6word*) in;
+        const int words = nbytes / 4;
+        if (gain == -0x8000) {
+            for (int w = 0; w < words; ++w) {
+                o[w] = __qsub16(o[w], n[w]); // clamp16(out - in) per lane
+            }
+            return;
+        }
+        // smlad((in << 16) | out, (gain << 16) | 0x7fff, 0x4000) = out * 0x7fff + in * gain + 0x4000,
+        // which can't overflow: the generic sum, exactly
+        const int32_t k = (int32_t) (((uint32_t) (uint16_t) gain << 16) | 0x7fff);
+        for (int w = 0; w < words; ++w) {
+            const uint32_t ow = (uint32_t) o[w];
+            const uint32_t nw = (uint32_t) n[w];
+            const int32_t lo = (int32_t) ((ow & 0xffff) | (nw << 16));
+            const int32_t hi = (int32_t) ((ow >> 16) | (nw & 0xffff0000u));
+            const int32_t r0 = __ssat(__smlad(lo, k, 0x4000) >> 15, 16);
+            const int32_t r1 = __ssat(__smlad(hi, k, 0x4000) >> 15, 16);
+            o[w] = (int32_t) (((uint32_t) r0 & 0xffff) | ((uint32_t) r1 << 16));
+        }
+        return;
+    }
+#endif
+file src/port/os/Audio.cpp
+base fcb7b8e82465f7984d50a3a7f61b435095e0fb5334b31a1ded32116192a654cf
+result 9d7401ce7624b1bc375e0ed8656790292431f343e0a2f1851809153d4f2c644b
+a76 3
+#ifdef TARGET_E7 // no TLS on Symbian; only the audio thread gets here
+    static std::vector<int16_t> scaled;
+#else
+a77 1
+#endif
+file src/port/os/Int.cpp
+base 774d7f7ab19548534734e3f329d06290a28651152da1b20259e0e2d80d023a62
+result ea5abe55cf4c3c66588ff4412efccdd4e99fe879c7b4af750a4883dc7f46e01e
+a7 5
+#ifdef TARGET_E7
+#include <atomic>
+#include <thread>
+#endif
+
+a9 6
+#ifdef TARGET_E7
+// No TLS on Symbian. The depth only matters to the thread holding the lock,
+// so it is kept next to the owner's id instead of per thread.
+std::atomic<std::thread::id> sMaskOwner {};
+int sMaskDepth = 0;
+#else
+a10 1
+#endif
+a13 13
+#ifdef TARGET_E7
+    if (mask == OS_IM_NONE) {
+        sIntLock.lock();
+        sMaskOwner.store(std::this_thread::get_id(), std::memory_order_relaxed);
+        sMaskDepth++;
+    } else if (sMaskOwner.load(std::memory_order_relaxed) == std::this_thread::get_id() && sMaskDepth > 0) {
+        if (--sMaskDepth == 0) {
+            sMaskOwner.store(std::thread::id(), std::memory_order_relaxed);
+        }
+        sIntLock.unlock();
+    }
+    return 0;
+#endif
+file src/port/os/OS.h
+base d6faee4310fe38447f048f3952f481c2d156f45e8589f359e6e65a0393e1a4b7
+result c3bd302c53b3d888cb7a60281ca6f87afe7e2d3ecc7294a8762e9dab84d0665f
+a64 1
+int OS_SpWaitPendingTask(unsigned ms);
+a68 19
+#endif
+
+#ifdef __cplusplus
+#ifdef TARGET_E7
+// An uncaught C++ exception ends in USER-EXEC 3 on Symbian with no message;
+// these log it to crash.txt (e7/e7_settings.cpp) before rethrowing.
+#include <exception>
+extern "C" void e7_log_exception(const char* where, const char* what);
+extern "C" void e7fe_name_thread(const char* prefix);
+#define E7_NAME_THREAD(p) e7fe_name_thread(p)
+#define E7_TRY try {
+#define E7_CATCH(where) \
+    } catch (const std::exception& e) { e7_log_exception(where, e.what()); throw; } \
+    catch (...) { e7_log_exception(where, "unknown exception"); throw; }
+#else
+#define E7_TRY
+#define E7_CATCH(where)
+#define E7_NAME_THREAD(p)
+#endif
+file src/port/os/RCP.cpp
+base 3cca126c629e1ad201dc584efcf8d813b76884232b9e62ca82e825ec39290f0c
+result 051fb3d1c36bd9c3af69aef0fb4c6f21aa075d0fafe76fb0def70b412ec5e141
+a3 3
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+a13 2
+std::mutex sTaskMutex;                      // only for OS_SpWaitPendingTask's wakeup
+std::condition_variable sTaskCv;
+d43 1
+a43 5
+    {
+        std::lock_guard<std::mutex> lock(sTaskMutex);
+        sPendingTask.store(task, std::memory_order_release);
+    }
+    sTaskCv.notify_one();
+a51 11
+}
+
+// Block the render thread until the game thread submits a gfx task, or ms elapse.
+// Replaces a 1 ms sleep-and-poll: wakes at once when the task arrives (sleeps
+// round up to the system tick on some platforms) and skips the idle polls.
+extern "C" int OS_SpWaitPendingTask(unsigned ms) {
+    std::unique_lock<std::mutex> lock(sTaskMutex);
+    return sTaskCv.wait_for(lock, std::chrono::milliseconds(ms),
+                            [] { return sPendingTask.load(std::memory_order_acquire) != nullptr; })
+               ? 1
+               : 0;
+file src/port/os/Threads.cpp
+base 59a017923eea251e86f3dd4fba7d439a625707ae819abb261a9d5334835adb80
+result 7ff29f1a1156831d65ddcd12a44863b2dad0e000c61b152704f71900e013624e
+a116 1
+    E7_TRY
+a117 2
+        E7_NAME_THREAD("pbos");
+        E7_TRY
+a119 1
+        E7_CATCH("OS thread")
+a125 1
+    E7_CATCH("OS_StartThread create")
+file src/port/os/Timer.cpp
+base 7f9aae5aa3cd779515988d643929c5e215a23c270575c04c194372eb6ebb60d9
+result 4282af8dbd9f135102a2a17f06bc4febcc22d37862a37a9cd7745b06d3c69cb6
+a39 1
+    E7_NAME_THREAD("pbtimer");
+a88 1
+        E7_TRY
+a89 1
+        E7_CATCH("timer worker create")
+file src/port/os/VI.cpp
+base 87d95e1827a5d43fc3fdf328584e23d79983538372daba405a8e4f3d1fb0369e
+result 226af6d06c88cfed53b40a0fdc70e1cee8ebe0deba4fc35dda0fe1e7aaf6f59b
+a54 7
+#ifdef E7PROF
+} // namespace
+// retraces so far: the headless host drains audio by this game time
+extern "C" volatile unsigned e7prof_vi_count = 0;
+namespace {
+#endif
+
+a55 1
+    E7_NAME_THREAD("pbvi");
+a59 22
+#ifdef E7PROF
+    // headless profile (e7/prof): under qemu the frame takes far longer than a
+    // VI, so pace by frames instead: two retraces (one game step) per present,
+    // one after 2 s without a present (boot, loading)
+    while (sTickerRun.load(std::memory_order_relaxed)) {
+        bool presented;
+        {
+            std::unique_lock<std::mutex> lock(sPresentMutex);
+            sPresentCv.wait_for(lock, std::chrono::seconds(2),
+                                [] { return sPresented || !sTickerRun.load(std::memory_order_relaxed); });
+            presented = sPresented;
+            sPresented = false;
+        }
+        Retrace();
+        e7prof_vi_count = e7prof_vi_count + 1;
+        if (presented) {
+            Retrace();
+            e7prof_vi_count = e7prof_vi_count + 1;
+        }
+    }
+    return;
+#endif
+a108 1
+    E7_TRY
+a109 1
+    E7_CATCH("VI ticker create")
+file src/port/save/SaveConverter.cpp
+base b8e0f406b78b90844eb89ea3a12296c190b44effb61119d1e3f001b58ffb3699
+result 99ea726c93ea494a05c21e62775ffe924c9c813ba67e4a7974fa7fe3fc8df8f9
+a1 1
+#include "SaveManager.h"
+d148 6
+a153 1
+        return SaveManager_WriteText(dir + fmt::format("file{}.json", slotIndex), CollapsedJSONArray(json));
+file src/port/save/SaveManager.cpp
+base 1de3ef1ec4640053685bf12256fbf3bdf80f5cc6668e899a63e6039341869498
+result 67f736da3ebd1924ab6f2c61307f695c63ec70cc507527a3ef39b307ede3ba23
+a22 41
+// Whole-file text I/O through stdio: libsymcxx's fstreams on the Nokia E7 create
+// the file but never write it, which left 0-byte saves that then failed to parse.
+bool SaveManager_WriteText(const std::string& path, const std::string& text) {
+    FILE* file = fopen(path.c_str(), "wb");
+    if (file == nullptr) {
+        SPDLOG_ERROR("Could not write \"{}\"", path);
+        return false;
+    }
+    const bool ok = fwrite(text.data(), 1, text.size(), file) == text.size();
+    return (fclose(file) == 0) && ok;
+}
+
+bool SaveManager_ReadText(const std::string& path, std::string& text) {
+    FILE* file = fopen(path.c_str(), "rb");
+    if (file == nullptr) {
+        return false;
+    }
+    text.clear();
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), file)) > 0) {
+        text.append(buf, n);
+    }
+    fclose(file);
+    return true;
+}
+
+// Parses a save/globals file; empty or damaged files read as "no data".
+static bool ReadJsonFile(const std::string& path, json& out) {
+    std::string text;
+    if (!SaveManager_ReadText(path, text) || text.empty()) {
+        return false;
+    }
+    out = json::parse(text, nullptr, /*allow_exceptions=*/false);
+    if (out.is_discarded() || !out.is_object()) {
+        SPDLOG_WARN("Ignoring unreadable save file \"{}\"", path);
+        return false;
+    }
+    return true;
+}
+
+d494 4
+a497 1
+    SaveManager_WriteText(GlobalsPath(), j.dump(4));
+d515 4
+a518 2
+        json j;
+        if (ReadJsonFile(path, j)) {
+d543 5
+a547 1
+            SaveManager_WriteText(filePath, collapsedString);
+d558 5
+a562 2
+        json jsonSave;
+        if (ReadJsonFile(filePath, jsonSave)) {
+file src/port/save/SaveManager.h
+base f0e53718711aab4b327a110692cc5d9ea2344d387613256ce1ffd2f45222aa2b
+result 95c860a3c9b1470c24634bd2bcd0ee1b7d4440067f934df0508b3a986b9e7005
+a7 4
+// whole-file text I/O through stdio (fstreams don't write on the Nokia E7)
+bool SaveManager_WriteText(const std::string& path, const std::string& text);
+bool SaveManager_ReadText(const std::string& path, std::string& text);
+
+file src/rumble.c
+base 91c82b1fa22e3776feb92b3f692769a13301dcdb850e6da1f402b2e9a3b8a2f3
+result 26d4f9d4ca63b3a0026bf2c4e773a87a0fc3a8a0b3e77c5f65e786acec4213fc
+a3 3
+#ifdef TARGET_E7
+void e7vibra_pulse(int ms, int level); /* common/e7vibra */
+#endif
+a25 5
+#ifdef TARGET_E7
+            // no Rumble Pak behind nusys here: buzz the phone. freq/256 is the
+            // motor's duty, nframes counts retraces (60 Hz)
+            e7vibra_pulse(nframes * 1000 / 60, freq * 100 / 256 + 1);
+#endif
+file src/texture_memory.c
+base 58e55c38fbdcb4da374f2cc59eab7b0e5d09890f0acc7bf20486f6f83168b5ed
+result 2f711a5df6a2f75cc678d84b25c30b2d85f8bc39bccbdeb5bdb7c23fd227e2ad
+d6 1
+a6 1
+BSS u8 TextureHeap[WORLD_TEXTURE_MEMORY_SIZE + BATTLE_TEXTURE_MEMORY_SIZE] __attribute__((aligned(16)));

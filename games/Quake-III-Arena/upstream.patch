@@ -1,0 +1,359 @@
+Changes to https://github.com/id-Software/Quake-III-Arena.git for the Nokia E7.
+Base commit: dbe4ddb10315479fc00086f08e25d968b4b43c49
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: GPL-2.0-or-later
+
+diff --git a/code/botlib/be_ai_chat.c b/code/botlib/be_ai_chat.c
+index 7c719dd..dddcfbf 100644
+--- a/code/botlib/be_ai_chat.c
++++ b/code/botlib/be_ai_chat.c
+@@ -67,6 +67,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ #define RCKFL_GENDERFEMALE			64		//bot must be female
+ #define RCKFL_GENDERMALE			128		//bot must be male
+ #define RCKFL_GENDERLESS			256		//bot must be genderless
++// E7: strings packed between structs in one hunk block take a multiple of
++// 4 bytes, so the next struct stays aligned (ARM VFP faults on a float
++// load/store at an unaligned address).
++#define PACKED_STRSIZE(str) ((strlen(str) + 1 + 3) & ~3)
++
+ //time to ignore a chat message after using it
+ #define CHATMESSAGE_RECENTTIME	20
+ 
+@@ -688,13 +693,13 @@ bot_synonymlist_t *BotLoadSynonyms(char *filename)
+ 							FreeSource(source);
+ 							return NULL;
+ 						} //end if
+-						size += sizeof(bot_synonym_t) + strlen(token.string) + 1;
++						size += sizeof(bot_synonym_t) + PACKED_STRSIZE(token.string);
+ 						if (pass)
+ 						{
+ 							synonym = (bot_synonym_t *) ptr;
+ 							ptr += sizeof(bot_synonym_t);
+ 							synonym->string = ptr;
+-							ptr += strlen(token.string) + 1;
++							ptr += PACKED_STRSIZE(token.string);
+ 							strcpy(synonym->string, token.string);
+ 							//
+ 							if (lastsynonym) lastsynonym->next = synonym;
+@@ -984,13 +989,13 @@ bot_randomlist_t *BotLoadRandomStrings(char *filename)
+ 				FreeSource(source);
+ 				return NULL;
+ 			} //end if
+-			size += sizeof(bot_randomlist_t) + strlen(token.string) + 1;
++			size += sizeof(bot_randomlist_t) + PACKED_STRSIZE(token.string);
+ 			if (pass)
+ 			{
+ 				random = (bot_randomlist_t *) ptr;
+ 				ptr += sizeof(bot_randomlist_t);
+ 				random->string = ptr;
+-				ptr += strlen(token.string) + 1;
++				ptr += PACKED_STRSIZE(token.string);
+ 				strcpy(random->string, token.string);
+ 				random->firstrandomstring = NULL;
+ 				random->numstrings = 0;
+@@ -1012,13 +1017,13 @@ bot_randomlist_t *BotLoadRandomStrings(char *filename)
+ 					FreeSource(source);
+ 					return NULL;
+ 				} //end if
+-				size += sizeof(bot_randomstring_t) + strlen(chatmessagestring) + 1;
++				size += sizeof(bot_randomstring_t) + PACKED_STRSIZE(chatmessagestring);
+ 				if (pass)
+ 				{
+ 					randomstring = (bot_randomstring_t *) ptr;
+ 					ptr += sizeof(bot_randomstring_t);
+ 					randomstring->string = ptr;
+-					ptr += strlen(chatmessagestring) + 1;
++					ptr += PACKED_STRSIZE(chatmessagestring);
+ 					strcpy(randomstring->string, chatmessagestring);
+ 					//
+ 					random->numstrings++;
+@@ -2123,11 +2128,11 @@ bot_chat_t *BotLoadInitialChat(char *chatfile, char *chatname)
+ 								ptr += sizeof(bot_chatmessage_t);
+ 								chatmessage->chatmessage = ptr;
+ 								strcpy(chatmessage->chatmessage, chatmessagestring);
+-								ptr += strlen(chatmessagestring) + 1;
++								ptr += PACKED_STRSIZE(chatmessagestring);
+ 								//the number of chat messages increased
+ 								chattype->numchatmessages++;
+ 							} //end if
+-							size += sizeof(bot_chatmessage_t) + strlen(chatmessagestring) + 1;
++							size += sizeof(bot_chatmessage_t) + PACKED_STRSIZE(chatmessagestring);
+ 						} //end if
+ 					} //end while
+ 				} //end if
+diff --git a/code/botlib/be_interface.c b/code/botlib/be_interface.c
+index b4f2d3c..a1655ab 100644
+--- a/code/botlib/be_interface.c
++++ b/code/botlib/be_interface.c
+@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+  *
+  *****************************************************************************/
+ 
++#include <time.h>
+ #include "../game/q_shared.h"
+ #include "l_memory.h"
+ #include "l_log.h"
+@@ -38,6 +39,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ #include "l_struct.h"
+ #include "aasfile.h"
+ #include "../game/botlib.h"
++#if defined(__SYMBIAN32__) && !defined(CLOCKS_PER_SEC)
++#define CLOCKS_PER_SEC 128	/* E7: stdapis time.h value */
++#endif
+ #include "../game/be_aas.h"
+ #include "be_aas_funcs.h"
+ #include "be_aas_def.h"
+diff --git a/code/client/cl_input.c b/code/client/cl_input.c
+index 06266eb..dc41e7f 100644
+--- a/code/client/cl_input.c
++++ b/code/client/cl_input.c
+@@ -384,6 +384,13 @@ void CL_JoystickMove( usercmd_t *cmd ) {
+ 	int		movespeed;
+ 	float	anglespeed;
+ 
++#ifdef __SYMBIAN32__
++	// E7 port: the touch stick is analog movement (side = strafe), looking is the touch drag
++	cmd->rightmove = ClampChar( cmd->rightmove + cl.joystickAxis[AXIS_SIDE] );
++	cmd->forwardmove = ClampChar( cmd->forwardmove + cl.joystickAxis[AXIS_FORWARD] );
++	return;
++#endif
++
+ 	if ( in_speed.active ^ cl_run->integer ) {
+ 		movespeed = 2;
+ 	} else {
+diff --git a/code/client/cl_main.c b/code/client/cl_main.c
+index 61dbcc7..012d06c 100644
+--- a/code/client/cl_main.c
++++ b/code/client/cl_main.c
+@@ -3268,6 +3268,10 @@ qboolean CL_CDKeyValidate( const char *key, const char *checksum ) {
+ 	char	chs[3];
+ 	int i, len;
+ 
++#ifdef __SYMBIAN32__
++	return qtrue;	// E7 port: no CD key
++#endif
++
+ 	len = strlen(key);
+ 	if( len != CDKEY_LEN ) {
+ 		return qfalse;
+diff --git a/code/game/q_shared.h b/code/game/q_shared.h
+index 1cae4b2..aabd12c 100644
+--- a/code/game/q_shared.h
++++ b/code/game/q_shared.h
+@@ -238,6 +238,30 @@ static inline float LittleFloat (const float l) { return FloatSwap(&l); }
+ 
+ #endif
+ 
++//======================= SYMBIAN (Nokia E7) DEFINES ==================
++// ARMv6 little-endian, built with arm-none-symbianelf-gcc; game, cgame and
++// ui are linked statically into the engine (e7/sys_e7.c Sys_LoadDll)
++#if defined(__SYMBIAN32__) && !defined(Q3_VM)
++
++#define stricmp strcasecmp
++// the engine runs on the app's 256 KB main-thread stack: id's big work arrays
++// (patch collision 333 KB, curve grids 187 KB, ...) must not live on it
++#define	MAC_STATIC static
++#define ID_INLINE inline
++#define	CPUSTRING	"symbian-arm"
++#define	PATH_SEP '/'
++// id's master is gone; ioquake3's lists protocol 68 (1.32) servers too
++#define	MASTER_SERVER_NAME	"master.ioquake3.org"
++
++inline static short BigShort( short l) { return ShortSwap(l); }
++#define LittleShort
++inline static int BigLong(int l) { return LongSwap(l); }
++#define LittleLong
++inline static float BigFloat(const float *l) { return FloatSwap(l); }
++#define LittleFloat
++
++#endif
++
+ //======================= LINUX DEFINES =================================
+ 
+ // the mac compiler can't handle >32k of locals, so we
+diff --git a/code/qcommon/common.c b/code/qcommon/common.c
+index 7d8f823..8ef8196 100644
+--- a/code/qcommon/common.c
++++ b/code/qcommon/common.c
+@@ -24,7 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ #include "../game/q_shared.h"
+ #include "qcommon.h"
+ #include <setjmp.h>
+-#ifdef __linux__
++#if defined(__linux__) || defined(__SYMBIAN32__)
+ #include <netinet/in.h>
+ #else
+ #if defined(MACOS_X)
+diff --git a/code/qcommon/files.c b/code/qcommon/files.c
+index 0e21165..481f36e 100644
+--- a/code/qcommon/files.c
++++ b/code/qcommon/files.c
+@@ -2838,6 +2838,10 @@ if the full version is not found
+ static void FS_SetRestrictions( void ) {
+ 	searchpath_t	*path;
+ 
++#ifdef __SYMBIAN32__
++	return;	// E7 port: demo or full data, always unrestricted (native game modules)
++#endif
++
+ #ifndef PRE_RELEASE_DEMO
+ 	char	*productId;
+ 
+diff --git a/code/qcommon/huffman.c b/code/qcommon/huffman.c
+index 1dcaf3f..c91e1de 100644
+--- a/code/qcommon/huffman.c
++++ b/code/qcommon/huffman.c
+@@ -323,7 +323,7 @@ void Huff_offsetTransmit (huff_t *huff, int ch, byte *fout, int *offset) {
+ 
+ void Huff_Decompress(msg_t *mbuf, int offset) {
+ 	int			ch, cch, i, j, size;
+-	byte		seq[65536];
++	static byte	seq[65536];	// E7: off the 256 KB main-thread stack
+ 	byte*		buffer;
+ 	huff_t		huff;
+ 
+@@ -377,7 +377,7 @@ extern 	int oldsize;
+ 
+ void Huff_Compress(msg_t *mbuf, int offset) {
+ 	int			i, ch, size;
+-	byte		seq[65536];
++	static byte	seq[65536];	// E7: off the 256 KB main-thread stack
+ 	byte*		buffer;
+ 	huff_t		huff;
+ 
+diff --git a/code/qcommon/vm.c b/code/qcommon/vm.c
+index a6b1e3c..19a0989 100644
+--- a/code/qcommon/vm.c
++++ b/code/qcommon/vm.c
+@@ -64,9 +64,16 @@ VM_Init
+ ==============
+ */
+ void VM_Init( void ) {
++#ifdef __SYMBIAN32__
++	// E7 port: game, cgame and ui are linked in natively (e7/sys_e7.c Sys_LoadDll)
++	Cvar_Get( "vm_cgame", "0", CVAR_ROM );
++	Cvar_Get( "vm_game", "0", CVAR_ROM );
++	Cvar_Get( "vm_ui", "0", CVAR_ROM );
++#else
+ 	Cvar_Get( "vm_cgame", "2", CVAR_ARCHIVE );	// !@# SHIP WITH SET TO 2
+ 	Cvar_Get( "vm_game", "2", CVAR_ARCHIVE );	// !@# SHIP WITH SET TO 2
+ 	Cvar_Get( "vm_ui", "2", CVAR_ARCHIVE );		// !@# SHIP WITH SET TO 2
++#endif
+ 
+ 	Cmd_AddCommand ("vmprofile", VM_VmProfile_f );
+ 	Cmd_AddCommand ("vminfo", VM_VmInfo_f );
+@@ -325,7 +332,7 @@ Dlls will call this directly
+ ============
+ */
+ int QDECL VM_DllSyscall( int arg, ... ) {
+-#if ((defined __linux__) && (defined __powerpc__))
++#if ((defined __linux__) && (defined __powerpc__)) || defined(__SYMBIAN32__)
+   // rcg010206 - see commentary above
+   int args[16];
+   int i;
+diff --git a/code/renderer/qgl.h b/code/renderer/qgl.h
+index 3aa111a..2676189 100644
+--- a/code/renderer/qgl.h
++++ b/code/renderer/qgl.h
+@@ -41,6 +41,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ #include <windows.h>
+ #include <gl/gl.h>
+ 
++#elif defined(__SYMBIAN32__)
++
++#include <GL/gl.h>	// e7/compat: GL 1.x names on GLES2 types (e7/qgl_e7.c)
++
+ #elif defined(MACOS_X)
+ 
+ #include "macosx_glimp.h"
+@@ -157,7 +161,7 @@ extern	void ( APIENTRY * qglUnlockArraysEXT) (void);
+ //===========================================================================
+ 
+ // non-windows systems will just redefine qgl* to gl*
+-#if !defined( _WIN32 ) && !defined(MACOS_X) && !defined( __linux__ ) && !defined( __FreeBSD__ ) // rb010123
++#if !defined( _WIN32 ) && !defined(MACOS_X) && !defined( __linux__ ) && !defined( __FreeBSD__ ) && !defined(__SYMBIAN32__) // rb010123
+ 
+ #include "qgl_linked.h"
+ 
+diff --git a/code/renderer/tr_backend.c b/code/renderer/tr_backend.c
+index b467afb..c8701fc 100644
+--- a/code/renderer/tr_backend.c
++++ b/code/renderer/tr_backend.c
+@@ -728,6 +728,13 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
+ 	}
+ 	R_SyncRenderThread();
+ 
++	// E7: draw what the backend still holds first (as ioquake3 does). On a
++	// widescreen the client queues a black full-screen quad to clear the sides;
++	// left in tess it was flushed at the swap, over the cinematic: a black intro.
++	if ( tess.numIndexes ) {
++		RB_EndSurface();
++	}
++
+ 	// we definately want to sync every frame for the cinematics
+ 	qglFinish();
+ 
+diff --git a/code/renderer/tr_init.c b/code/renderer/tr_init.c
+index d7e8db5..4676b15 100644
+--- a/code/renderer/tr_init.c
++++ b/code/renderer/tr_init.c
+@@ -987,7 +987,14 @@ void R_Register( void )
+ 	r_offsetUnits = ri.Cvar_Get( "r_offsetunits", "-2", CVAR_CHEAT );
+ 	r_drawBuffer = ri.Cvar_Get( "r_drawBuffer", "GL_BACK", CVAR_CHEAT );
+ 	r_lockpvs = ri.Cvar_Get ("r_lockpvs", "0", CVAR_CHEAT);
++#ifdef E7
++	/* a visible portal or mirror rendered the whole scene a second time
++	   (q3dm0's teleporter: half of all draws); the portal shows its own
++	   swirl effect instead */
++	r_noportals = ri.Cvar_Get ("r_noportals", "1", CVAR_CHEAT);
++#else
+ 	r_noportals = ri.Cvar_Get ("r_noportals", "0", CVAR_CHEAT);
++#endif
+ 	r_shadows = ri.Cvar_Get( "cg_shadows", "1", 0 );
+ 
+ 	r_maxpolys = ri.Cvar_Get( "r_maxpolys", va("%d", MAX_POLYS), 0);
+diff --git a/code/renderer/tr_local.h b/code/renderer/tr_local.h
+index 8ad6701..62e8d73 100644
+--- a/code/renderer/tr_local.h
++++ b/code/renderer/tr_local.h
+@@ -353,6 +353,9 @@ typedef struct {
+ typedef struct shader_s {
+ 	char		name[MAX_QPATH];		// game path, including extension
+ 	int			lightmapIndex;			// for a shader to match, both name and lightmapIndex must match
++#ifdef E7
++	qboolean	e7anyLightmap;			// asked for with a lightmap but has no lightmap stage: matches any lightmap
++#endif
+ 
+ 	int			index;					// this shader == tr.shaders[index]
+ 	int			sortedIndex;			// this shader == tr.sortedShaders[sortedIndex]
+diff --git a/code/renderer/tr_shader.c b/code/renderer/tr_shader.c
+index b554f34..f519420 100644
+--- a/code/renderer/tr_shader.c
++++ b/code/renderer/tr_shader.c
+@@ -2258,6 +2258,13 @@ static shader_t *FinishShader( void ) {
+ 		} else {
+ 			ri.Printf( PRINT_DEVELOPER, "WARNING: shader '%s' has lightmap but no lightmap stage!\n", shader.name );
+   			shader.lightmapIndex = LIGHTMAP_NONE;
++#ifdef E7
++			/* the lookup in R_FindShader compares lightmap numbers, so without this
++			   every surface asking for this shader got its own copy of it, and every
++			   copy is a separate draw (20+ draws of 2-12 triangles for one wall
++			   texture on q3dm0) */
++			shader.e7anyLightmap = qtrue;
++#endif
+ 		}
+ 	}
+ 
+@@ -2431,7 +2438,11 @@ shader_t *R_FindShader( const char *name, int lightmapIndex, qboolean mipRawImag
+ 		// then a default shader is created with lightmapIndex == LIGHTMAP_NONE, so we
+ 		// have to check all default shaders otherwise for every call to R_FindShader
+ 		// with that same strippedName a new default shader is created.
+-		if ( (sh->lightmapIndex == lightmapIndex || sh->defaultShader) &&
++		if ( (sh->lightmapIndex == lightmapIndex || sh->defaultShader
++#ifdef E7
++			|| ( sh->e7anyLightmap && lightmapIndex >= 0 )
++#endif
++			) &&
+ 		     !Q_stricmp(sh->name, strippedName)) {
+ 			// match found
+ 			return sh;

@@ -1,0 +1,823 @@
+Changes to https://github.com/ughman/c2c.git for the Nokia E7.
+Base commit: 2e9535fb0c59e37bf42316cb768be80c5e8073d4
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: only our own lines are stored; the original has no licence (see LICENSING.md)
+lf: srcemu/system.c
+
+file .gitignore
+base 1e38abec5d0499d8a113de4e68c743408ad028869d9daeffb85e640baa878d75
+result b998350e66a30756c052c139ce73f4778c0f335ee146ff954483c309c6b93289
+a13 6
+# game data (your own disc image) and saves: never committed
+*.bin
+*.cue
+*.iso
+*.img
+*.mcd
+a26 3
+
+e7/host/build*/
+e7/build*/
+file src/common.h
+base eaa0ada7e6471ae75bd03415fe4fa7b1ddf6956922c63ae1d6214ac836700f0a
+result 5fb4590bfa58d18cd62fe8b8c060c3fb2c2b08326e92859acb8d890b7125ff13
+a13 3
+#ifdef C2C_NO_SDL
+#include "c2c_log.h"
+#else
+a14 1
+#endif
+file src/core.cc
+base 64a86ffc7dc3b88ce4b24bfe62bf8e0f7d669071bf157d7582eb75c050ca0db5
+result 4e74111d4346d536ddd825310cd4d0e38be6100a6ac0b026de3d718c0e70df94
+a207 9
+#ifdef C2C_STATIC
+extern "C" void c2c_idle_skip(void);
+extern "C" void c2c_run(void)
+{
+	EMU_Init();
+	CORE_Start();
+}
+#endif
+
+a240 3
+#ifdef C2C_STATIC
+		c2c_idle_skip(); /* nothing to do until the next event: jump there */
+#endif
+file src/emu.c
+base bf08852f647ad7745dcca482a4456ae1b2fd91348c65e3133f1d1d830528a7ba
+result afb6a71c2c15f3114dc47b723bcea792ee101e4f64b86994cee831f0cbd0b305
+a11 28
+#ifdef C2C_STATIC
+/* the inline fast paths in emu.h handle RAM and the scratchpad; these are the
+   out-of-line versions for everything else (and still handle RAM if asked) */
+#define EMU_ReadS8 EMU_ReadS8_IO
+#define EMU_ReadS16 EMU_ReadS16_IO
+#define EMU_ReadU8 EMU_ReadU8_IO
+#define EMU_ReadU16 EMU_ReadU16_IO
+#define EMU_ReadU32 EMU_ReadU32_IO
+#define EMU_Write8 EMU_Write8_IO
+#define EMU_Write16 EMU_Write16_IO
+#define EMU_Write32 EMU_Write32_IO
+/* an I/O write can raise or unmask an interrupt or schedule an event */
+#define EMU_IO_WRITTEN() (c2c_cycle_target = C2C_CYCLE)
+uint8_t EMU_ReadU8_IO(uint32_t address);
+uint16_t EMU_ReadU16_IO(uint32_t address);
+int8_t EMU_ReadS8_IO(uint32_t address);
+int16_t EMU_ReadS16_IO(uint32_t address);
+#else
+#define EMU_IO_WRITTEN() do {} while (0)
+#define EMU_IO_WRITTEN_AT(a) do {} while (0)
+#endif
+#ifndef EMU_IO_WRITTEN_AT
+/* only real I/O registers: on ARM the scratchpad (and odd RAM mirrors) also
+   come through here (src/emu.h C2C_ASMIO), and must not cost an event check */
+#define EMU_IO_WRITTEN_AT(a) do { if (!EMU_IS_RAM(a) && !EMU_IS_SCRATCH(a)) EMU_IO_WRITTEN(); } while (0)
+#endif
+
+#ifndef C2C_STATIC
+a12 1
+#endif
+a88 5
+#ifdef C2C_STATIC
+	if (EMU_IS_SCRATCH(address))
+		return *EMU_SCRP(address,uint8_t);
+#endif
+	EMU_IO_WRITTEN_AT(address);
+a91 1
+#ifndef C2C_STATIC
+a98 1
+#endif
+a132 5
+#ifdef C2C_STATIC
+	if (EMU_IS_SCRATCH(address))
+		return *EMU_SCRP(address,uint16_t);
+#endif
+	EMU_IO_WRITTEN_AT(address);
+a137 1
+#ifndef C2C_STATIC
+a144 1
+#endif
+a252 5
+#ifdef C2C_STATIC
+	if (EMU_IS_SCRATCH(address))
+		return *EMU_SCRP(address,uint32_t);
+#endif
+	EMU_IO_WRITTEN_AT(address);
+a257 1
+#ifndef C2C_STATIC
+a264 1
+#endif
+a307 5
+#ifdef C2C_STATIC
+	if (EMU_IS_SCRATCH(address))
+		{ *EMU_SCRP(address,uint8_t) = value; return; }
+#endif
+	EMU_IO_WRITTEN_AT(address);
+a310 1
+#ifndef C2C_STATIC
+a317 1
+#endif
+a361 5
+#ifdef C2C_STATIC
+	if (EMU_IS_SCRATCH(address))
+		{ *EMU_SCRP(address,uint16_t) = value; return; }
+#endif
+	EMU_IO_WRITTEN_AT(address);
+a366 1
+#ifndef C2C_STATIC
+a373 1
+#endif
+a549 5
+#ifdef C2C_STATIC
+	if (EMU_IS_SCRATCH(address))
+		{ *EMU_SCRP(address,uint32_t) = value; return; }
+#endif
+	EMU_IO_WRITTEN_AT(address);
+a554 1
+#ifndef C2C_STATIC
+a561 1
+#endif
+a726 5
+#ifdef C2C_STATIC
+#include <stdio.h>
+FILE *c2c_trace_f;   /* host debug: dispatcher trace (e7/host C2C_TRACE) */
+#define CYCLE_NOW_TRACE (psxRegs[132])
+#endif
+a753 5
+#ifdef C2C_HOST_TRACE
+		if (c2c_trace_f)
+			fprintf(c2c_trace_f, "%08x c%08x v0 %08x a0 %08x a1 %08x s0 %08x s1 %08x\n",
+				pc, CYCLE_NOW_TRACE, V0, A0, A1, S0, S1);
+#endif
+a763 1
+	EMU_IO_WRITTEN();
+a772 1
+#if defined(__i386__) && !defined(C2C_STATIC)
+a791 12
+#else
+	/* Portable version: every native replacement takes only 32-bit integer
+	   (or emuptr<>, a trivial 32-bit class) arguments, which ARM EABI and the
+	   x86-64 SysV ABI both pass in registers/stack slots exactly like plain
+	   uint32_t ones, and extra arguments are ignored by the callee. The MIPS
+	   ABI puts arguments 5+ on the stack at SP+16.. */
+	typedef uint32_t (*fn12_t)(uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,
+		uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t);
+	const uint32_t *stack = (const uint32_t *)((uint8_t *)EMU_ram + (SP & 0x1FFFFC));
+	V0 = ((fn12_t)method)(A0,A1,A2,A3,stack[4],stack[5],stack[6],stack[7],
+		stack[8],stack[9],stack[10],stack[11]);
+#endif
+a793 1
+#ifndef C2C_STATIC
+a808 12
+#else
+void EMU_RunInterruptsSlow(void)
+{
+	extern void c2c_update_cycle_target(void);
+	uint32_t pc = PCSX_RunInterrupts(0xDEADBEEF);
+	c2c_update_cycle_target();
+	while (pc != 0xDEADBEEF)
+	{
+		pc = EMU_codemap[(pc & 0x1FFFFF) >> 2](pc);
+	}
+}
+#endif
+d814 1
+a814 1
+	memcpy(EMU_savedreg,&EMU_GPR(0),sizeof(EMU_savedreg));
+d819 1
+a819 1
+	memcpy(&EMU_GPR(0),EMU_savedreg,sizeof(EMU_savedreg));
+file src/emu.h
+base ee98020e4fb1ea0b064896535f4871856ff140a689a411d992f8655a2ddc7e33
+result 21fd508fe671e1b3a21b94589c524aa4c5aa01cc22ce0174aaae93ce41f69360
+d50 33
+a82 41
+#ifdef C2C_STATIC
+/* statically linked PCSX core: the MIPS registers are psxRegs.GPR, which
+   starts psxRegs; a fixed address lets GCC fold every access to base+offset */
+extern uint32_t psxRegs[];
+#define EMU_GPR(n) (psxRegs[n])
+#else
+#define EMU_GPR(n) (EMU_reg[n])
+#endif
+#define AT EMU_GPR(EMU_REG_AT)
+#define V0 EMU_GPR(EMU_REG_V0)
+#define V1 EMU_GPR(EMU_REG_V1)
+#define A0 EMU_GPR(EMU_REG_A0)
+#define A1 EMU_GPR(EMU_REG_A1)
+#define A2 EMU_GPR(EMU_REG_A2)
+#define A3 EMU_GPR(EMU_REG_A3)
+#define T0 EMU_GPR(EMU_REG_T0)
+#define T1 EMU_GPR(EMU_REG_T1)
+#define T2 EMU_GPR(EMU_REG_T2)
+#define T3 EMU_GPR(EMU_REG_T3)
+#define T4 EMU_GPR(EMU_REG_T4)
+#define T5 EMU_GPR(EMU_REG_T5)
+#define T6 EMU_GPR(EMU_REG_T6)
+#define T7 EMU_GPR(EMU_REG_T7)
+#define S0 EMU_GPR(EMU_REG_S0)
+#define S1 EMU_GPR(EMU_REG_S1)
+#define S2 EMU_GPR(EMU_REG_S2)
+#define S3 EMU_GPR(EMU_REG_S3)
+#define S4 EMU_GPR(EMU_REG_S4)
+#define S5 EMU_GPR(EMU_REG_S5)
+#define S6 EMU_GPR(EMU_REG_S6)
+#define S7 EMU_GPR(EMU_REG_S7)
+#define T8 EMU_GPR(EMU_REG_T8)
+#define T9 EMU_GPR(EMU_REG_T9)
+#define K0 EMU_GPR(EMU_REG_K0)
+#define K1 EMU_GPR(EMU_REG_K1)
+#define GP EMU_GPR(EMU_REG_GP)
+#define SP EMU_GPR(EMU_REG_SP)
+#define FP EMU_GPR(EMU_REG_FP)
+#define RA EMU_GPR(EMU_REG_RA)
+#define LO EMU_GPR(EMU_REG_LO)
+#define HI EMU_GPR(EMU_REG_HI)
+a99 132
+#ifdef C2C_STATIC
+/* Fast paths, inlined into the recompiled code: main RAM (KUSEG/KSEG0/KSEG1,
+   first 2 MB) and the scratchpad are plain host memory; everything else
+   (I/O ports) goes to the out-of-line handlers. The host is little endian
+   like the R3000A, so sub-word accesses are direct. */
+extern uint8_t c2c_ram[];
+#define c2c_scratch (c2c_ram + 0x210000) /* psxH, see srcemu/psxmem.c */
+#define EMU_IS_RAM(a) (((a) & 0x5FE00000) == 0)
+#define EMU_IS_SCRATCH(a) (((a) & 0x7FFFFC00) == 0x1F800000)
+#define EMU_RAMP(a,T) ((T *)(c2c_ram + ((a) & 0x1FFFFF)))
+#define EMU_SCRP(a,T) ((T *)(c2c_scratch + ((a) & 0x3FF)))
+extern uint8_t EMU_ReadU8_IO(uint32_t address);
+extern uint16_t EMU_ReadU16_IO(uint32_t address);
+extern uint32_t EMU_ReadU32_IO(uint32_t address);
+extern void EMU_Write8_IO(uint32_t address,uint8_t value);
+extern void EMU_Write16_IO(uint32_t address,uint16_t value);
+extern void EMU_Write32_IO(uint32_t address,uint32_t value);
+#define EMU_ACCESSOR_ATTR static inline __attribute__((always_inline))
+#if defined(__arm__) && !defined(__cplusplus) && !defined(C2C_NO_ASMIO)
+/* ARM: the I/O path (which also serves the scratchpad) is called from inline
+   asm that tells GCC exactly what it may change: RAM + scratchpad, the
+   emulator state after the MIPS registers in psxRegs (cycle counter, COP0/2,
+   events) and c2c_cycle_target. A plain call clobbers all of memory, so GCC
+   had to reload every MIPS register (psxRegs[0..33]) after each guest memory
+   access; now they stay in ARM registers. That and the scratchpad check
+   moving out of line make the generated code much smaller (the game code's
+   instruction cache misses were the largest cost on the E7). The x86 host
+   build keeps plain calls: comparing the two catches mistakes here. */
+#define C2C_ASMIO 1
+#define C2C_PSXREGS_WORDS 198   /* sizeof(psxRegisters) / 4, checked in c2c_core.c */
+#define C2C_GPR_WORDS 34        /* r0..r31, lo, hi: never touched by I/O */
+struct c2c_ram_blk { uint8_t b[0x220000]; };
+struct c2c_regs_tail { uint32_t w[C2C_PSXREGS_WORDS - C2C_GPR_WORDS]; };
+extern uint32_t c2c_cycle_target;
+#define C2C_IO_MEM "+m"(*(struct c2c_ram_blk *)c2c_ram), \
+	"+m"(*(struct c2c_regs_tail *)&psxRegs[C2C_GPR_WORDS]), "+m"(c2c_cycle_target)
+#define C2C_IO_REGS "r2","r3","ip","lr","cc","d0","d1","d2","d3","d4","d5","d6","d7"
+#define C2C_IO_READ(fn,a) ({ \
+	register uint32_t r0_ __asm__("r0") = (a); register uint32_t r1_ __asm__("r1"); \
+	__asm__ volatile("bl " #fn : "+r"(r0_), "=r"(r1_), C2C_IO_MEM : : C2C_IO_REGS); \
+	r0_; })
+#define C2C_IO_WRITE(fn,a,v) do { \
+	register uint32_t r0_ __asm__("r0") = (a); register uint32_t r1_ __asm__("r1") = (v); \
+	__asm__ volatile("bl " #fn : "+r"(r0_), "+r"(r1_), C2C_IO_MEM : : C2C_IO_REGS); \
+	} while (0)
+/* the scratchpad goes out of line too, except in the renderer functions
+   that live on it (e7/tools/zzsplit.py defines C2C_SCRATCH_INLINE there) and
+   for constant addresses */
+#ifdef C2C_SCRATCH_INLINE
+#define C2C_SCR(a) __builtin_expect(EMU_IS_SCRATCH(a), 1)
+#else
+#define C2C_SCR(a) (__builtin_constant_p(a) && EMU_IS_SCRATCH(a))
+#endif
+EMU_ACCESSOR_ATTR uint8_t EMU_ReadU8(uint32_t a)
+{
+	if (__builtin_expect(EMU_IS_RAM(a), 1)) return *EMU_RAMP(a,uint8_t);
+	if (C2C_SCR(a)) return *EMU_SCRP(a,uint8_t);
+	return (uint8_t)C2C_IO_READ(EMU_ReadU8_IO,a);
+}
+EMU_ACCESSOR_ATTR uint16_t EMU_ReadU16(uint32_t a)
+{
+	if (__builtin_expect(EMU_IS_RAM(a), 1)) return *EMU_RAMP(a,uint16_t);
+	if (C2C_SCR(a)) return *EMU_SCRP(a,uint16_t);
+	return (uint16_t)C2C_IO_READ(EMU_ReadU16_IO,a);
+}
+EMU_ACCESSOR_ATTR uint32_t EMU_ReadU32(uint32_t a)
+{
+	if (__builtin_expect(EMU_IS_RAM(a), 1)) return *EMU_RAMP(a,uint32_t);
+	if (C2C_SCR(a)) return *EMU_SCRP(a,uint32_t);
+	return C2C_IO_READ(EMU_ReadU32_IO,a);
+}
+EMU_ACCESSOR_ATTR int8_t EMU_ReadS8(uint32_t a) { return (int8_t)EMU_ReadU8(a); }
+EMU_ACCESSOR_ATTR int16_t EMU_ReadS16(uint32_t a) { return (int16_t)EMU_ReadU16(a); }
+EMU_ACCESSOR_ATTR void EMU_Write8(uint32_t a,uint8_t v)
+{
+	if (__builtin_expect(EMU_IS_RAM(a), 1)) { *EMU_RAMP(a,uint8_t) = v; return; }
+	if (C2C_SCR(a)) { *EMU_SCRP(a,uint8_t) = v; return; }
+	C2C_IO_WRITE(EMU_Write8_IO,a,v);
+}
+EMU_ACCESSOR_ATTR void EMU_Write16(uint32_t a,uint16_t v)
+{
+	if (__builtin_expect(EMU_IS_RAM(a), 1)) { *EMU_RAMP(a,uint16_t) = v; return; }
+	if (C2C_SCR(a)) { *EMU_SCRP(a,uint16_t) = v; return; }
+	C2C_IO_WRITE(EMU_Write16_IO,a,v);
+}
+EMU_ACCESSOR_ATTR void EMU_Write32(uint32_t a,uint32_t v)
+{
+	if (__builtin_expect(EMU_IS_RAM(a), 1)) { *EMU_RAMP(a,uint32_t) = v; return; }
+	if (C2C_SCR(a)) { *EMU_SCRP(a,uint32_t) = v; return; }
+	C2C_IO_WRITE(EMU_Write32_IO,a,v);
+}
+#else
+EMU_ACCESSOR_ATTR uint8_t EMU_ReadU8(uint32_t a)
+{
+	if (EMU_IS_RAM(a)) return *EMU_RAMP(a,uint8_t);
+	if (EMU_IS_SCRATCH(a)) return *EMU_SCRP(a,uint8_t);
+	return EMU_ReadU8_IO(a);
+}
+EMU_ACCESSOR_ATTR uint16_t EMU_ReadU16(uint32_t a)
+{
+	if (EMU_IS_RAM(a)) return *EMU_RAMP(a,uint16_t);
+	if (EMU_IS_SCRATCH(a)) return *EMU_SCRP(a,uint16_t);
+	return EMU_ReadU16_IO(a);
+}
+EMU_ACCESSOR_ATTR uint32_t EMU_ReadU32(uint32_t a)
+{
+	if (EMU_IS_RAM(a)) return *EMU_RAMP(a,uint32_t);
+	if (EMU_IS_SCRATCH(a)) return *EMU_SCRP(a,uint32_t);
+	return EMU_ReadU32_IO(a);
+}
+EMU_ACCESSOR_ATTR int8_t EMU_ReadS8(uint32_t a) { return (int8_t)EMU_ReadU8(a); }
+EMU_ACCESSOR_ATTR int16_t EMU_ReadS16(uint32_t a) { return (int16_t)EMU_ReadU16(a); }
+EMU_ACCESSOR_ATTR void EMU_Write8(uint32_t a,uint8_t v)
+{
+	if (EMU_IS_RAM(a)) { *EMU_RAMP(a,uint8_t) = v; return; }
+	if (EMU_IS_SCRATCH(a)) { *EMU_SCRP(a,uint8_t) = v; return; }
+	EMU_Write8_IO(a,v);
+}
+EMU_ACCESSOR_ATTR void EMU_Write16(uint32_t a,uint16_t v)
+{
+	if (EMU_IS_RAM(a)) { *EMU_RAMP(a,uint16_t) = v; return; }
+	if (EMU_IS_SCRATCH(a)) { *EMU_SCRP(a,uint16_t) = v; return; }
+	EMU_Write16_IO(a,v);
+}
+EMU_ACCESSOR_ATTR void EMU_Write32(uint32_t a,uint32_t v)
+{
+	if (EMU_IS_RAM(a)) { *EMU_RAMP(a,uint32_t) = v; return; }
+	if (EMU_IS_SCRATCH(a)) { *EMU_SCRP(a,uint32_t) = v; return; }
+	EMU_Write32_IO(a,v);
+}
+#endif /* C2C_ASMIO */
+#else
+a109 1
+#endif
+a131 20
+#ifdef C2C_STATIC
+/* psxRegs.cycle (scaled by BIAS) and the cycle at which the next timer/CD/DMA
+   event or a pending interrupt needs psxBranchTest(); checked inline after
+   every recompiled block instead of calling out each time */
+#define C2C_CYCLE_INDEX 132 /* psxRegs.cycle (checked in e7/port/c2c_core.c) */
+#define C2C_CYCLE (psxRegs[C2C_CYCLE_INDEX])
+extern uint32_t c2c_cycle_target;
+#define EMU_Cycle(cycles) (C2C_CYCLE += (uint32_t)(cycles) * 2)
+extern void EMU_RunInterruptsSlow(void);
+#ifdef C2C_ASMIO
+/* ARM: the interrupt path reads the MIPS registers (the exception handler
+   saves them) and leaves them as they were (it restores them; checked over
+   millions of calls), so they are an input only and stay in ARM registers */
+struct c2c_gpr_blk { uint32_t w[C2C_GPR_WORDS]; };
+#define EMU_RunInterrupts() do { if (__builtin_expect((int32_t)(C2C_CYCLE - c2c_cycle_target) >= 0, 0)) \
+	__asm__ volatile("bl EMU_RunInterruptsSlow" : C2C_IO_MEM : "m"(*(struct c2c_gpr_blk *)psxRegs) : "r0","r1",C2C_IO_REGS); } while (0)
+#else
+#define EMU_RunInterrupts() do { if ((int32_t)(C2C_CYCLE - c2c_cycle_target) >= 0) EMU_RunInterruptsSlow(); } while (0)
+#endif
+#else
+a133 1
+#endif
+file src/emu.hh
+base 0125ce7a5b65743c5b83df43f5c2a4cdef0e2e65d53a89b4fec7c66f17fbd1f5
+result a42d2aa7896f199f8b6b8988e2ed6d1d766d99515f747f7fd199dd0d2497d24c
+a4 1
+#include <cstddef>
+file src/gool_mips.cc
+base 943fc5def4c6601b9677418f72617c6a9d5f19b7b8ea785f7a3a3d3cba61f3f2
+result 13018e5f4dc57e5884ca588634d7fe831ebf8a5596a5b31032b5bfa7a944efb4
+d12 6
+a17 6
+#define M_RS ((uint32_t)EMU_GPR(M_RS_NUM))
+#define M_RT ((uint32_t)EMU_GPR(M_RT_NUM))
+#define M_RD ((uint32_t)EMU_GPR(M_RD_NUM))
+#define M_RS_SET (*(M_RS_NUM ? &EMU_GPR(M_RS_NUM) : &dummy_r0))
+#define M_RT_SET (*(M_RT_NUM ? &EMU_GPR(M_RT_NUM) : &dummy_r0))
+#define M_RD_SET (*(M_RD_NUM ? &EMU_GPR(M_RD_NUM) : &dummy_r0))
+d42 1
+a42 1
+	M_RD_SET = M_RT << (M_RS & 31);   // MIPS: low 5 bits (ARM would shift >= 32 to 0)
+file src/gte.c
+base 65305dfc31ac647f4b413a9b5fe364235c1397e50d3e4f0792d1f9abc03c0b65
+result 47fb2993bba85ff6b6e6caa25abe332268adbab3b53a3906f373dccb093a9187
+a3 24
+#ifdef C2C_STATIC
+/* COP2 command word in psxRegs.code (the gte functions decode sf/lm/mx/v/cv
+   from it), then the srcemu/gte.c handler directly */
+extern void gteRTPS(void), gteRTPT(void), gteNCLIP(void), gteMVMVA(void);
+extern void gteDPCS(void), gteDPCT(void), gteDCPL(void);
+#define C2C_CODE_INDEX 131
+#define GTE_OP(args,fn) do { psxRegs[C2C_CODE_INDEX] = (16u << 26 | 2u << 24) | (args); fn(); } while (0)
+#define PCSX_ExecuteCOP(cop,args) GTE_OP(args, GTE_FN_##args)
+#define GTE_FN_0x180001 gteRTPS
+#define GTE_FN_0x280030 gteRTPT
+#define GTE_FN_0x1400006 gteNCLIP
+#define GTE_FN_0x486012 gteMVMVA
+#define GTE_FN_0x48E012 gteMVMVA
+#define GTE_FN_0x496012 gteMVMVA
+#define GTE_FN_0x49E012 gteMVMVA
+#define GTE_FN_0x4A6012 gteMVMVA
+#define GTE_FN_0x4AE012 gteMVMVA
+#define GTE_FN_0x4B6012 gteMVMVA
+#define GTE_FN_0x4BE012 gteMVMVA
+#define GTE_FN_0x480012 gteMVMVA
+#define GTE_FN_0x780010 gteDPCS
+#define GTE_FN_0xF8002A gteDPCT
+#define GTE_FN_0x680029 gteDCPL
+#else
+a18 1
+#endif
+file src/gte.h
+base 8755ccba65aa7a7bd91e964b0ad7281616d67e58182ec3c75495c1eac0ccc1f7
+result d3d12c88f5f9112048191963f4ce158dd59b5f6f1f7d42e880fa727a307bed5c
+a78 49
+#ifdef C2C_STATIC
+/* statically linked PCSX core: straight into srcemu/gte.c (reg is a constant at
+   nearly every call site, so the branch folds away) */
+extern uint32_t MFC2(int reg);
+extern void MTC2(uint32_t value,int reg);
+extern void CTC2(uint32_t value,int reg);
+extern uint32_t psxRegs[];
+/* CP2D is psxRegs[66..97], CP2C [98..129]. MFC2/MTC2 inlined for the plain
+   registers (reg is a constant, so this folds to a load or store); the ones
+   with side effects (IRGB/ORGB, SXYP push, LZCS) stay in srcemu/gte.c */
+static inline uint32_t GTE_GetRegister(int reg)
+{
+	uint32_t *d = &psxRegs[66 + reg], v;
+	if (reg >= 32)
+		return psxRegs[98 + reg - 32]; /* CP2C */
+	switch (reg) {
+	case 1: case 3: case 5: case 8: case 9: case 10: case 11:
+		*d = v = (uint32_t)(int32_t)(int16_t)*d; /* sign-extended halves, as MFC2 */
+		return v;
+	case 7: case 16: case 17: case 18: case 19:
+		*d = v = *d & 0xffff;
+		return v;
+	case 15:
+		*d = v = psxRegs[66 + 14];
+		return v;
+	case 28: case 29:
+		return MFC2(reg);
+	default:
+		return *d;
+	}
+}
+static inline void GTE_SetRegister(int reg,uint32_t value)
+{
+	if (reg >= 32) {
+		switch (reg - 32) { /* CTC2 */
+		case 4: case 12: case 20: case 26: case 27: case 29: case 30:
+			value = (uint32_t)(int32_t)(int16_t)value;
+			break;
+		case 31:
+			value &= 0x7ffff000;
+			break;
+		}
+		psxRegs[98 + reg - 32] = value;
+	} else if (reg == 15 || reg == 28 || reg == 30)
+		MTC2(value,reg);
+	else if (reg != 31)
+		psxRegs[66 + reg] = value;
+}
+#else
+a80 1
+#endif
+file src/pcsx.c
+base 0e6e89bf01be830e78072ef7c82ef83563969f1b6ddbb02c0fa82cf288c3be44
+result 4b68c097762352baafc286b19844ade78c686ae08aff40d794e2f81b3c169f38
+a87 7
+#ifdef C2C_STATIC
+	{
+		extern const char *c2c_disc_path(void);
+		uint32_t *regs;
+		PCSX_InitLibrary(c2c_disc_path(),&regs,&info);
+	}
+#else
+a88 1
+#endif
+file srcemu/gte.c
+base dcb903f0d09f22f1bea07babd039d113b7a60fe1590d89084dc0a963cfd664b0
+result 2994dcc524439e4548e434288603278231c66a2a4b424ff33dd5d98b47fa440a
+a384 128
+
+/* widescreen hack: squeeze projected X to 3/4 so a 4:3 frame shown at 16:9 has
+   the right proportions (c2c: integer, no double math per vertex) */
+#ifdef C2C_STATIC
+extern int c2c_gte_widescreen;
+#define GTE_WS(x) (c2c_gte_widescreen ? ((x) * 3) >> 2 : (x))
+#else
+#define GTE_WS(x) ((x) * (Config.Widescreen ? 0.75 : 1))
+#endif
+
+#ifdef C2C_STATIC
+/* c2c: RTPS/RTPT (the game's hottest GTE ops) with the flags and intermediate
+   values kept in registers, and the PSX's own UNR divider: a 257-byte table
+   instead of gte_divider.h's 64 KB one (same results for every H and SZ3,
+   checked exhaustively). Same register results as the generic versions. */
+static const u8 gte_unr[257] = {
+	0xff,0xfd,0xfb,0xf9,0xf7,0xf5,0xf3,0xf1,0xef,0xee,0xec,0xea,0xe8,0xe6,0xe4,0xe3,
+	0xe1,0xdf,0xdd,0xdc,0xda,0xd8,0xd6,0xd5,0xd3,0xd1,0xd0,0xce,0xcd,0xcb,0xc9,0xc8,
+	0xc6,0xc5,0xc3,0xc1,0xc0,0xbe,0xbd,0xbb,0xba,0xb8,0xb7,0xb5,0xb4,0xb2,0xb1,0xb0,
+	0xae,0xad,0xab,0xaa,0xa9,0xa7,0xa6,0xa4,0xa3,0xa2,0xa0,0x9f,0x9e,0x9c,0x9b,0x9a,
+	0x99,0x97,0x96,0x95,0x94,0x92,0x91,0x90,0x8f,0x8d,0x8c,0x8b,0x8a,0x89,0x87,0x86,
+	0x85,0x84,0x83,0x82,0x81,0x7f,0x7e,0x7d,0x7c,0x7b,0x7a,0x79,0x78,0x77,0x75,0x74,
+	0x73,0x72,0x71,0x70,0x6f,0x6e,0x6d,0x6c,0x6b,0x6a,0x69,0x68,0x67,0x66,0x65,0x64,
+	0x63,0x62,0x61,0x60,0x5f,0x5e,0x5d,0x5d,0x5c,0x5b,0x5a,0x59,0x58,0x57,0x56,0x55,
+	0x54,0x53,0x53,0x52,0x51,0x50,0x4f,0x4e,0x4d,0x4d,0x4c,0x4b,0x4a,0x49,0x48,0x48,
+	0x47,0x46,0x45,0x44,0x43,0x43,0x42,0x41,0x40,0x3f,0x3f,0x3e,0x3d,0x3c,0x3c,0x3b,
+	0x3a,0x39,0x39,0x38,0x37,0x36,0x36,0x35,0x34,0x33,0x33,0x32,0x31,0x31,0x30,0x2f,
+	0x2e,0x2e,0x2d,0x2c,0x2c,0x2b,0x2a,0x2a,0x29,0x28,0x28,0x27,0x26,0x26,0x25,0x24,
+	0x24,0x23,0x22,0x22,0x21,0x20,0x20,0x1f,0x1e,0x1e,0x1d,0x1d,0x1c,0x1b,0x1b,0x1a,
+	0x19,0x19,0x18,0x18,0x17,0x16,0x16,0x15,0x15,0x14,0x14,0x13,0x12,0x12,0x11,0x11,
+	0x10,0x0f,0x0f,0x0e,0x0e,0x0d,0x0d,0x0c,0x0c,0x0b,0x0a,0x0a,0x09,0x09,0x08,0x08,
+	0x07,0x07,0x06,0x06,0x05,0x05,0x04,0x04,0x03,0x03,0x02,0x02,0x01,0x01,0x00,0x00,
+	0x00,
+};
+
+static inline u32 gte_divide(s32 n, u32 d, u32 *flag) {
+	if (n >= 0 && (u32)n < d * 2) {
+		int z = __builtin_clz(d) - 16;
+		u32 u, r, nn = (u32)n << z;
+		d <<= z;
+		u = gte_unr[(d - 0x7fc0) >> 7] + 0x101;
+		d = (0x2000080 - d * u) >> 8;
+		d = (0x80 + d * u) >> 8;
+		r = (u32)(((u64)nn * d + 0x8000) >> 16);
+		if (r <= 0x1ffff)
+			return r;
+	}
+	*flag |= 1 << 17;
+	return 0x1ffff;
+}
+
+static inline s32 gte_mac(s64 v, u32 *flag, u32 fmax, u32 fmin) {
+	if (v > 0x7fffffffLL) *flag |= fmax;
+	else if (v < -0x80000000LL) *flag |= fmin;
+	return (s32)v;
+}
+
+static inline s32 gte_lim(s32 v, s32 max, s32 min, u32 *flag, u32 f) {
+	if (v > max) { *flag |= f; return max; }
+	if (v < min) { *flag |= f; return min; }
+	return v;
+}
+
+struct gte_rtp_out { s32 mac1, mac2, mac3, ir1, ir2, ir3, sz; s16 sx, sy; u32 q; };
+
+/* inlined so the flags and results stay in registers */
+static inline __attribute__((always_inline)) void gte_rtp(s32 vx, s32 vy, s32 vz, u32 *flag, struct gte_rtp_out *o) {
+	s64 x, y;
+	o->mac1 = gte_mac((((s64)gteTRX << 12) + (s64)gteR11 * vx + (s64)gteR12 * vy + (s64)gteR13 * vz) >> 12, flag, 1u << 30, 1u << 27);
+	o->mac2 = gte_mac((((s64)gteTRY << 12) + (s64)gteR21 * vx + (s64)gteR22 * vy + (s64)gteR23 * vz) >> 12, flag, 1u << 29, 1u << 26);
+	o->mac3 = gte_mac((((s64)gteTRZ << 12) + (s64)gteR31 * vx + (s64)gteR32 * vy + (s64)gteR33 * vz) >> 12, flag, 1u << 28, 1u << 25);
+	o->ir1 = gte_lim(o->mac1, 0x7fff, -0x8000, flag, 1u << 24);
+	o->ir2 = gte_lim(o->mac2, 0x7fff, -0x8000, flag, 1u << 23);
+	o->ir3 = gte_lim(o->mac3, 0x7fff, -0x8000, flag, 1u << 22);
+	o->sz = gte_lim(o->mac3, 0xffff, 0, flag, 1u << 18);
+	o->q = gte_divide(gteH, o->sz, flag);
+	x = (s64)gteOFX + GTE_WS((s64)o->ir1 * (s32)o->q);
+	y = (s64)gteOFY + (s64)o->ir2 * (s32)o->q;
+	gte_mac(x, flag, 1u << 16, 1u << 15);
+	gte_mac(y, flag, 1u << 16, 1u << 15);
+	o->sx = gte_lim((s32)(x >> 16), 0x3ff, -0x400, flag, 1u << 14);
+	o->sy = gte_lim((s32)(y >> 16), 0x3ff, -0x400, flag, 1u << 13);
+}
+
+static inline __attribute__((always_inline)) void gte_rtp_end(const struct gte_rtp_out *o, u32 flag) {
+	/* the generic code range-checks MAC0 after the >> 12 (F(... >> 12)) */
+	s64 m0 = ((s64)gteDQB + (s64)gteDQA * (s32)o->q) >> 12;
+	gte_mac(m0, &flag, 1u << 16, 1u << 15);
+	gteMAC1 = o->mac1;
+	gteMAC2 = o->mac2;
+	gteMAC3 = o->mac3;
+	gteIR1 = o->ir1;
+	gteIR2 = o->ir2;
+	gteIR3 = o->ir3;
+	gteMAC0 = (s32)m0;
+	gteIR0 = gte_lim(gteMAC0, 0x1000, 0, &flag, 1u << 12);
+	gteFLAG = flag;
+}
+
+void gteRTPS() {
+	struct gte_rtp_out o;
+	u32 flag = 0;
+	gte_rtp(gteVX0, gteVY0, gteVZ0, &flag, &o);
+	gteSZ0 = gteSZ1;
+	gteSZ1 = gteSZ2;
+	gteSZ2 = gteSZ3;
+	gteSZ3 = o.sz;
+	gteSXY0 = gteSXY1;
+	gteSXY1 = gteSXY2;
+	gteSX2 = o.sx;
+	gteSY2 = o.sy;
+	gte_rtp_end(&o, flag);
+}
+
+void gteRTPT() {
+	struct gte_rtp_out o;
+	u32 flag = 0;
+	int v;
+	gteSZ0 = gteSZ3;
+	for (v = 0; v < 3; v++) { /* V0..V2 -> SZ1..SZ3, SXY0..SXY2 */
+		gte_rtp(VX(v), VY(v), VZ(v), &flag, &o);
+		fSZ(v) = o.sz;
+		fSX(v) = o.sx;
+		fSY(v) = o.sy;
+	}
+	gte_rtp_end(&o, flag);
+}
+#else
+d407 1
+a407 1
+	gteSX2 = limG1(F((s64)gteOFX + GTE_WS((s64)gteIR1 * quotient)) >> 16);
+a409 1
+#ifndef C2C_STATIC
+a415 1
+#endif
+d445 1
+a445 1
+		fSX(v) = limG1(F((s64)gteOFX + GTE_WS((s64)gteIR1 * quotient)) >> 16);
+a447 1
+#ifndef C2C_STATIC
+a453 1
+#endif
+a458 2
+
+#endif /* C2C_STATIC */
+file srcemu/psxcommon.h
+base fad664714fc692032fe58136ee1c668d7ce46666d9a5ddff4ef6b4613e49f8bf
+result 2b61a642daa3b5ef519e75e8ba8a09d4a1966a7ca0221cb0cbf0a8cd9cb4198f
+a37 1
+#ifdef _MSC_VER
+a38 3
+#else
+#include <stdint.h>
+#endif
+file srcemu/psxmem.c
+base a41220deac67eabd595d1fb48cff9465aa47b0d95fa91d8f7158dc2caec1a5bc
+result 695550dba1a278a17624aba33490b28866a35b446b28be78134fc2b779c608fe
+a33 4
+#ifdef C2C_STATIC
+/* 2 MB RAM, 64 KB parallel port, then the scratchpad + I/O (psxH) */
+s8 c2c_ram[0x220000] __attribute__((aligned(64)));
+#endif
+a67 8
+#ifdef C2C_STATIC
+	{
+		/* fixed address: the recompiled code's inline RAM accesses become
+		   base+offset with a constant base */
+		extern s8 c2c_ram[];
+		psxM = c2c_ram;
+	}
+#else
+a68 1
+#endif
+a118 1
+#ifndef C2C_STATIC
+a119 1
+#endif
+file srcemu/system.c
+base 489d6fbf54cc3d2a17b1a8d1f40fbf2e5aea9532af8c118179d2eb657c6f2253
+result 7638e39a41f0e0791475a0e715c7d4056aff2cb38bc101f046d0e7aadb10cf86
+a5 1
+#ifdef _WIN32
+d58 1
+a58 7
+#else
+#include <stdlib.h>
+#include <string.h>
+#define hwnd NULL
+#endif
+
+int OpenPlugins() {
+a60 1
+#ifdef _WIN32
+a62 1
+#endif
+a108 1
+#ifdef _WIN32
+a149 18
+#else
+/* statically linked: the "plugin DLLs" are symbol tables (e7/port/c2c_plugins.c) */
+extern void *c2c_plugin_sym(const char *lib, const char *sym);
+static void *lastproc;
+
+void SysMessage(const char *fmt, ...)
+{
+	va_list args;
+	va_start(args,fmt);
+	vfprintf(stderr,fmt,args);
+	va_end(args);
+	fputc('\n',stderr);
+}
+
+void *SysLoadLibrary(const char *lib)
+{
+	return (void *)lib;
+}
+a150 20
+void *SysLoadSym(void *lib, const char *sym)
+{
+	return lastproc = c2c_plugin_sym((const char *)lib,sym);
+}
+
+const char *SysLibError()
+{
+	return lastproc ? NULL : "Error";
+}
+
+void SysCloseLibrary(void *lib)
+{
+}
+
+void SysUpdate()
+{
+}
+#endif
+
+#ifdef _WIN32
+a151 12
+#define CoTaskStrDup(name) strcpy((char *)CoTaskMemAlloc(strlen(name) + 1),name)
+#else
+#define DLLEXPORT(returntype) returntype
+#define CoTaskStrDup(name) (name)
+#endif
+
+#ifdef C2C_STATIC
+extern u32 c2c_cycle_target;
+#define C2C_FORCE_CHECK() (c2c_cycle_target = psxRegs.cycle)
+#else
+#define C2C_FORCE_CHECK() do {} while (0)
+#endif
+a170 9
+#ifdef C2C_STATIC
+	{
+		extern const char *c2c_memcard_path(void);
+		/* SaveMcd writes to Config.Mcd1: without it the saves are dropped */
+		strncpy(Config.Mcd1, c2c_memcard_path(), sizeof(Config.Mcd1) - 1);
+		Config.Mcd1[sizeof(Config.Mcd1) - 1] = 0;
+		LoadMcd(1, Config.Mcd1);
+	}
+#else
+a171 1
+#endif
+d216 1
+a216 3
+/* unsigned: src/pcsx.c calls these as uint8_t/uint16_t(*)(uint32_t), and ARM GCC
+   trusts the callee to have zero-extended a narrow return value */
+DLLEXPORT(unsigned char) pcsxReadMemory8(int address)
+d226 1
+a226 1
+DLLEXPORT(unsigned short) pcsxReadMemory16(int address)
+d248 1
+a248 1
+void psxTestSWInts() {
+a301 1
+	{
+a302 2
+		C2C_FORCE_CHECK();
+	}
+a322 1
+	{
+a323 2
+		C2C_FORCE_CHECK();
+	}
+a338 1
+			C2C_FORCE_CHECK();
+a365 1
+	C2C_FORCE_CHECK();
+d385 1
+d389 3
+a391 1
+	return CoTaskStrDup(name);
+d397 1
+d401 3
+a403 1
+	return CoTaskStrDup(name);
+d409 1
+d413 3
+a415 1
+	return CoTaskStrDup(name);
+a424 1
+	C2C_FORCE_CHECK();
+a430 1
+	C2C_FORCE_CHECK();
+a436 1
+	C2C_FORCE_CHECK();
+d442 1
+a442 1
+	return (int)(intptr_t)psxM;

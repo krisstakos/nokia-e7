@@ -1,0 +1,288 @@
+Changes to https://github.com/FWGS/xash3d-fwgs.git (3rdparty/mainui) for the Nokia E7.
+Base commit: 8981066ab977758653751e54e9083f289c0c3503
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: GPL-2.0-or-later, some files GPL-3.0-or-later, as each file says
+
+diff --git a/BaseMenu.cpp b/BaseMenu.cpp
+index 7b727eb..8b8df8e 100644
+--- a/BaseMenu.cpp
++++ b/BaseMenu.cpp
+@@ -37,6 +37,7 @@ cvar_t		*ui_borderclip;
+ cvar_t		*ui_prefer_won_background;
+ cvar_t		*ui_background_stretch;
+ cvar_t		*ui_logohorizontal;
++cvar_t		*ui_zoom;
+ 
+ uiStatic_t	uiStatic;
+ static CMenuEntry	*s_pEntries = NULL;
+@@ -122,7 +123,8 @@ void UI_ScaleCoords( int &x, int &y, int &w, int &h )
+ 
+ Point Point::Scale()
+ {
+-	return Point( x * uiStatic.scaleX, y * uiStatic.scaleY );
++	// ui_zoom packs positions vertically; the crop is applied to top-level items in CalcPosition
++	return Point( x * uiStatic.scaleX, y * uiStatic.posK * uiStatic.scaleY );
+ }
+ 
+ Size Size::Scale()
+@@ -1080,6 +1082,22 @@ int UI_VidInit( void )
+ 		uiStatic.yOffset = 0;
+ 	}
+ 
++	// ui_zoom > 1: a bigger menu for small touch screens. Everything is drawn
++	// ui_zoom times bigger; to keep the 1024x768 layouts on screen the empty
++	// strip above the banners is cropped and item positions are packed
++	// vertically (rows end up nearly gapless, which suits fingers).
++	uiStatic.posK = 1.0f;
++	uiStatic.posCrop = 0;
++	if( ui_zoom && ui_zoom->value > 1.0f && uiStatic.yOffset == 0 )
++	{
++		const float zoom = Q_min( ui_zoom->value, 1.6f );
++		const int crop = 60, content = 732; // banners start at 72, Quit ends at ~732
++		uiStatic.scaleX *= zoom;
++		uiStatic.scaleY *= zoom;
++		uiStatic.posCrop = crop;
++		uiStatic.posK = Q_min( 1.0f, ( 768.0f / zoom - 42.0f ) / ( content - crop - 42.0f ));
++	}
++
+ 	uiStatic.xOffset = uiStatic.safeLeft / uiStatic.scaleX;
+ 	uiStatic.yOffset += uiStatic.safeTop / uiStatic.scaleY;
+ 	uiStatic.width = width / uiStatic.scaleX;
+@@ -1180,6 +1198,11 @@ void UI_Init( void )
+ 	ui_prefer_won_background = EngFuncs::CvarRegister( "ui_prefer_won_background", "0", FCVAR_ARCHIVE );
+ 	ui_background_stretch = EngFuncs::CvarRegister( "ui_background_stretch", "0", FCVAR_ARCHIVE );
+ 	ui_logohorizontal = EngFuncs::CvarRegister( "ui_logohorizontal", "0", FCVAR_ARCHIVE );
++#if defined( __SYMBIAN32__ ) || defined( MAINUI_TOUCH_ZOOM )
++	ui_zoom = EngFuncs::CvarRegister( "ui_zoom", "1.35", FCVAR_ARCHIVE ); // E7: 640x360 touch screen
++#else
++	ui_zoom = EngFuncs::CvarRegister( "ui_zoom", "1", FCVAR_ARCHIVE );
++#endif
+ 
+ 	// show cl_predict dialog
+ 	EngFuncs::CvarRegister( "menu_mp_firsttime2", "1", FCVAR_ARCHIVE );
+@@ -1205,6 +1228,12 @@ void UI_Init( void )
+ 	gMenu.m_gameinfo = *gi;
+ 
+ 	uiStatic.renderPicbuttonText = gMenu.m_gameinfo.flags & GFL_RENDER_PICBUTTON_TEXT;
++#ifdef __SYMBIAN32__
++	// Nokia E7: the picture-button atlas is a 1024x1024 texture (2 MB of the
++	// ~11 MB the GPU has for textures, held for the whole game): draw the
++	// buttons as text instead
++	uiStatic.renderPicbuttonText = true;
++#endif
+ 
+ 	// trying to load colors.lst
+ 	UI_ApplyCustomColors ();
+diff --git a/BaseMenu.h b/BaseMenu.h
+index ae05457..19fffc6 100644
+--- a/BaseMenu.h
++++ b/BaseMenu.h
+@@ -62,6 +62,7 @@ extern cvar_t	*ui_borderclip;
+ extern cvar_t	*ui_prefer_won_background;
+ extern cvar_t	*ui_background_stretch;
+ extern cvar_t	*ui_logohorizontal;
++extern cvar_t	*ui_zoom;
+ 
+ enum EUISounds
+ {
+@@ -104,6 +105,9 @@ typedef struct
+ 	int safeLeft, safeTop, safeRight, safeBottom;
+ 	float	scaleX;
+ 	float	scaleY;
++	// touch zoom (ui_zoom): positions are packed by posK (sizes are not), top-level items move up by posCrop
++	float	posK;
++	int	posCrop;
+ 	int		outlineWidth;
+ 
+ 	int		cursorX;
+diff --git a/controls/BackgroundBitmap.cpp b/controls/BackgroundBitmap.cpp
+index 0b087a4..1684526 100644
+--- a/controls/BackgroundBitmap.cpp
++++ b/controls/BackgroundBitmap.cpp
+@@ -220,7 +220,13 @@ bool CMenuBackgroundBitmap::LoadSteamBackground( bool gamedirOnly )
+ 	bool loaded = false;
+ 
+ 	// try 25'th anniversary update background first
++	// (not on the Nokia E7: its 105 tiles of 256x256 are ~25 MB of textures,
++	// more than the VideoCore III has; GL_OUT_OF_MEMORY froze the phone)
++#if !defined( __SYMBIAN32__ )
+ 	if( FBitSet( gMenu.m_gameinfo.flags, GFL_HD_BACKGROUND ))
++#else
++	if( 0 )
++#endif
+ 		afile = (char *)EngFuncs::COM_LoadFile( "resource/HD_BackgroundLayout.txt" );
+ 
+ 	if( !afile )
+diff --git a/controls/BaseItem.cpp b/controls/BaseItem.cpp
+index db3ec6c..e4214c3 100644
+--- a/controls/BaseItem.cpp
++++ b/controls/BaseItem.cpp
+@@ -154,6 +154,11 @@ void CMenuBaseItem::CalcPosition()
+ 	else
+ 		m_scPos = pos.Scale();
+ 
++	// anchoring is decided on the layout coordinate: ui_zoom's crop can make a
++	// scaled top-level y negative without meaning "from the bottom"
++	const bool scaled = !( iFlags & QMF_DISABLESCAILING );
++	const bool fromBottom = scaled ? pos.y < 0 : m_scPos.y < 0;
++
+ 	if( m_scPos.x < 0 )
+ 	{
+ 		int pos;
+@@ -164,7 +169,7 @@ void CMenuBaseItem::CalcPosition()
+ 		m_scPos.x = pos + m_scPos.x;
+ 	}
+ 
+-	if( m_scPos.y < 0 )
++	if( fromBottom )
+ 	{
+ 		int pos;
+ 		if( m_pParent && !IsAbsolutePositioned() )
+@@ -173,6 +178,10 @@ void CMenuBaseItem::CalcPosition()
+ 
+ 		m_scPos.y = pos + m_scPos.y;
+ 	}
++	else if( scaled && uiStatic.posCrop && ( !m_pParent || IsAbsolutePositioned() ))
++	{
++		m_scPos.y -= uiStatic.posCrop * uiStatic.posK * uiStatic.scaleY;
++	}
+ 
+ 	if( !IsAbsolutePositioned() && m_pParent )
+ 	{
+diff --git a/controls/Framework.cpp b/controls/Framework.cpp
+index 5c98231..eca7415 100644
+--- a/controls/Framework.cpp
++++ b/controls/Framework.cpp
+@@ -75,7 +75,7 @@ void CMenuFramework::Draw()
+ 		EngFuncs::DrawSetTextColor( r, g, b, alpha * 255 );
+ 		x = ( ScreenWidth - len ) * 0.5f; // centering
+ 
+-		EngFuncs::DrawConsoleString( x, uiStatic.yOffset + 720 * uiStatic.scaleY, item->szStatusText );
++		EngFuncs::DrawConsoleString( x, Point( 0, uiStatic.yOffset + 720 - uiStatic.posCrop ).Scale().y, item->szStatusText );
+ 	}
+ 	else statusFadeTime = uiStatic.realTime;
+ }
+diff --git a/menus/Main.cpp b/menus/Main.cpp
+index 4d1a382..3fd271b 100644
+--- a/menus/Main.cpp
++++ b/menus/Main.cpp
+@@ -271,7 +271,13 @@ void CMenuMain::_Init( void )
+ 
+ 	if( FBitSet( gMenu.m_gameinfo.flags, GFL_ANIMATED_TITLE ))
+ 	{
++#ifdef __SYMBIAN32__
++		// Nokia E7: the 25th-anniversary animated logo is 13 textures
++		// (~2.8 MB of GPU memory, held for the whole game): plain banner
++		if( false )
++#else
+ 		if( animatedBanner.TryLoad())
++#endif
+ 			AddItem( animatedBanner );
+ 	}
+ 	else
+diff --git a/menus/VideoOptions.cpp b/menus/VideoOptions.cpp
+index 69dd50a..bf8a911 100644
+--- a/menus/VideoOptions.cpp
++++ b/menus/VideoOptions.cpp
+@@ -61,6 +61,7 @@ public:
+ 	CMenuCheckBox	swwater;
+ 	CMenuCheckBox	overbright;
+ 	CMenuCheckBox	filtering;
++	CMenuCheckBox	msaa;
+ 	CMenuCheckBox	detailtex;
+ 	CMenuCheckBox	hudscale;
+ 	CMenuYesNoMessageBox	msgBox;
+@@ -105,6 +106,7 @@ void CMenuVidOptions::SaveAndPopMenu( void )
+ 	swwater.WriteCvar();
+ 	overbright.WriteCvar();
+ 	filtering.WriteCvar();
++	msaa.WriteCvar();
+ 	hudscale.WriteCvar();
+ 	// gamma and brightness is already written
+ 
+@@ -220,6 +222,26 @@ void CMenuVidOptions::_Init( void )
+ 	filtering.SetCoord( 72, height );
+ 	height += 50;
+ 
++	// multisampling is chosen when the GL surface is made: from the next start
++	msaa.szName = L( "Anti-aliasing" );
++	msaa.SetCoord( 72, height );
++	height += 50;
++
++	SET_EVENT_MULTI( msaa.onCvarGet,
++	{
++		CMenuCheckBox *cb = (CMenuCheckBox *)pSelf;
++		cb->bChecked = EngFuncs::GetCvarFloat( cb->CvarName( )) > 1.0f;
++	});
++	SET_EVENT_MULTI( msaa.onCvarWrite,
++	{
++		CMenuCheckBox *cb = (CMenuCheckBox *)pSelf;
++		EngFuncs::CvarSetValue( cb->CvarName(), cb->bChecked ? 4.0f : 0.0f );
++	});
++	SET_EVENT_MULTI( msaa.onChanged,
++	{
++		UI_ShowMessageBox( L( "Restart the game to apply anti-aliasing." ));
++	});
++
+ 	hudscale.szName = L( "Auto scale HUD" );
+ 	hudscale.SetCoord( 72, height );
+ 	height += 50;
+@@ -282,6 +304,7 @@ void CMenuVidOptions::_Init( void )
+ 	AddItem( swwater );
+ 	AddItem( overbright );
+ 	AddItem( filtering );
++	AddItem( msaa );
+ 	AddItem( hudscale );
+ 	AddItem( testImage );
+ 
+@@ -296,6 +319,7 @@ void CMenuVidOptions::_Init( void )
+ 	swwater.LinkCvar( "r_ripple" );
+ 	vbo.LinkCvar( "gl_vbo" );
+ 	overbright.LinkCvar( "gl_overbright" );
++	msaa.LinkCvar( "gl_msaa_samples" );
+ 	// skip filtering.LinkCvar, different names in ref_gl and ref_soft
+ 	hudscale.LinkCvar( "hud_scale" );
+ }
+@@ -337,6 +361,9 @@ void CMenuVidOptions::Reload()
+ 		}
+ 	}
+ 
++	msaa.SetGrayed( !gl_active );
++	msaa.SetInactive( !gl_active );
++
+ 	swwater.SetGrayed( !gl_active );
+ 	swwater.SetInactive( !gl_active );
+ 
+diff --git a/sdk_includes/public/build.h b/sdk_includes/public/build.h
+index b92c51e..7ee7d76 100644
+--- a/sdk_includes/public/build.h
++++ b/sdk_includes/public/build.h
+@@ -80,6 +80,7 @@ Then you can use another oneliner to query all variables:
+ #undef XASH_PS4
+ #undef XASH_PSP
+ #undef XASH_PSVITA
++#undef XASH_SYMBIAN
+ #undef XASH_RISCV
+ #undef XASH_RISCV_DOUBLEFP
+ #undef XASH_RISCV_SINGLEFP
+@@ -108,7 +109,10 @@ Then you can use another oneliner to query all variables:
+ 	#define XASH_POSIX 1
+ 	// OpenOrbis toolchain targets FreeBSD, but libc++ headers undefine __FreeBSD__
+ 	// so PS4 must be checked first to get same result in C and C++
+-	#if defined __ORBIS__
++	// Symbian first: the E7 profiler builds the phone's code with a Linux compiler
++	#if defined __SYMBIAN32__
++		#define XASH_SYMBIAN 1
++	#elif defined __ORBIS__
+ 		#define XASH_PS4 1
+ 	#elif defined __linux__
+ 		#if defined __ANDROID__
+@@ -158,7 +162,7 @@ Then you can use another oneliner to query all variables:
+ // but we still need XASH_MOBILE_PLATFORM for the engine.
+ // So this macro is defined entirely in build-system: see main wscript
+ // HLSDK/PrimeXT/other SDKs users note: you may ignore this macro
+-#if ( XASH_ANDROID && !XASH_TERMUX ) || XASH_IOS || XASH_NSWITCH || XASH_PSVITA || XASH_SAILFISH
++#if ( XASH_ANDROID && !XASH_TERMUX ) || XASH_IOS || XASH_NSWITCH || XASH_PSVITA || XASH_SYMBIAN || XASH_SAILFISH
+ 	#define XASH_MOBILE_PLATFORM 1
+ #endif
+ 

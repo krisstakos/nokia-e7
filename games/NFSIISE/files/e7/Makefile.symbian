@@ -1,0 +1,53 @@
+# Need For Speed II SE for the Nokia E7: the C++ translation of the game
+# (src/Cpp, git submodule NFSIISE-CPP) + the wrapper's C files + e7/sdl_e7.c,
+# cross-compiled into libnfs2se.a. Run inside nokia-cxx from the nokia-e7 root:
+# `make nfs2se-lib`. The Qt frontend (NFSIISE.pro + e7/qt/main.cpp) links the
+# archive and owns main(); the wrapper's own main() is renamed nfs_main.
+include /opt/symbian/cxx/symbian-cxx.mk
+AR    := /opt/symbian/gcc/bin/arm-none-symbianelf-ar
+W     ?= /work/sources/NFSIISE
+OUT   ?= /work/build/nfs2se-e7
+SRC   := $(W)/src
+E7    := $(W)/e7
+
+OPT   := -O2 -DNDEBUG -fno-strict-aliasing -fwrapv -w $(if $(E7_TRACE),-DE7_TRACE)
+COPT  := -DGLIDE_NO_TEXTURE_ATLAS
+INC   := -I$(E7)/shim -I$(E7) -I$(SRC) -I/opt/symbian/cxx/include
+CFLAGS   := -std=gnu89 $(OPT) $(COPT) -DNFS_CPP -DGLES2 -include $(E7)/shim/e7_prefix.h \
+            -Wno-int-conversion -Wno-incompatible-pointer-types $(INC)
+CXXFLAGS := -std=gnu++14 $(OPT) -DNFS_CPP -DGLES2 -fno-rtti -fno-exceptions -Wno-narrowing $(INC)
+
+CSRC := DInput EAcsnd FetchTrackRecords Glide2x Kernel32 Timer User32 WinMM Wrapper Wsock32
+OBJS := $(CSRC:%=$(OUT)/%.o) $(OUT)/sdl_e7.o $(OUT)/e7_threads.o $(OUT)/NFS2SE.o
+
+all: $(OUT)/libnfs2se.a
+
+$(OUT)/libnfs2se.a: $(OBJS)
+	rm -f $@ && $(AR) rcs $@ $^
+
+$(OUT)/Wrapper.o: $(SRC)/Wrapper.c
+	mkdir -p $(OUT) && $(SYM_CC) -c $(CFLAGS) -Dmain=nfs_main $< -o $@
+$(OUT)/%.o: $(SRC)/%.c
+	mkdir -p $(OUT) && $(SYM_CC) -c $(CFLAGS) $< -o $@
+$(OUT)/%.o: $(E7)/%.c
+	mkdir -p $(OUT) && $(SYM_CC) -c $(CFLAGS) $< -o $@
+# the translation as rewritten for speed by e7/opt/optimize.py (PASSES=a,b to limit the passes)
+PASSES ?=
+$(OUT)/NFS2SE_e7.cpp: $(SRC)/Cpp/NFS2SE.cpp $(E7)/opt/optimize.py $(E7)/opt/cfg.py $(E7)/opt/hand.py FORCE
+	mkdir -p $(OUT) && python3 $(E7)/opt/optimize.py $< $@.tmp --symbian $(if $(PASSES),--only $(PASSES))
+	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; fi
+# + the race's pause flags for the frontend (found by diffing the game's memory racing/paused:
+#   dword_513660 and dword_540F28 are 1 in the pause menu and its screens, 0 in races and menus,
+#   but can stay 1 after Continue; dword_540F30 is the race clock, it stops only while paused)
+$(OUT)/NFS2SE.o: $(OUT)/NFS2SE_e7.cpp
+	mkdir -p $(OUT) && { cat $<; printf '\nextern "C" int e7_game_paused(void) { return *(volatile int32_t *)dword_513660 || *(volatile int32_t *)dword_540F28; }\nextern "C" int e7_race_clock(void) { return *(volatile int32_t *)dword_540F30; }\n'; } > $(OUT)/NFS2SE_e7t.cpp
+	$(SYM_CXX) -c $(CXXFLAGS) $(OUT)/NFS2SE_e7t.cpp -o $@
+FORCE:
+.PHONY: all FORCE
+
+# the game's data layout needs the submodule: git submodule update --init src/Cpp
+$(SRC)/Cpp/NFS2SE.cpp:
+	@echo "missing $@: run  git submodule update --init src/Cpp  in sources/NFSIISE"; exit 2
+
+# Glide2x.c #includes its renderer (and both use the headers)
+$(OUT)/Glide2x.o: $(wildcard $(SRC)/Glide2x/*.c) $(wildcard $(SRC)/*.h)

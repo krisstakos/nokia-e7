@@ -1,0 +1,128 @@
+Changes to https://github.com/artem78/s60-maps.git (modules/HTTPClient) for the Nokia E7.
+Base commit: 19ad9e20963f06cde954efe95d3c88e71344b5e9
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: MIT
+
+diff --git a/HTTPClient.cpp b/HTTPClient.cpp
+index e72a829..ff6f198 100644
+--- a/HTTPClient.cpp
++++ b/HTTPClient.cpp
+@@ -22,6 +22,8 @@ CHTTPClient::~CHTTPClient()
+ 	{
+ 	//CancelRequest(); // Not neccesary
+ 	iSession.Close();
++	delete iPostBody;
++	delete iPostContentType;
+ 	DEBUG(_L("Session closed"));
+ 	}
+ 
+@@ -52,6 +54,40 @@ void CHTTPClient::GetL(const TDesC8 &aUrl)
+ 	SendRequestL(/*THTTPMethod::*/EGet, aUrl);
+ 	}
+ 
++void CHTTPClient::PostL(const TDesC8 &aUrl, const TDesC8 &aContentType, const TDesC8 &aBody)
++	{
++	HBufC8* body = aBody.AllocL();
++	CleanupStack::PushL(body);
++	HBufC8* ctype = aContentType.AllocL();
++	CancelRequest(); // the old body may still be referenced by a running transaction
++	delete iPostBody;
++	iPostBody = body;
++	delete iPostContentType;
++	iPostContentType = ctype;
++	CleanupStack::Pop(body);
++	SendRequestL(EPost, aUrl);
++	}
++
++TBool CHTTPClient::GetNextDataPart(TPtrC8& aDataPart)
++	{
++	aDataPart.Set(iPostBody ? iPostBody->Des() : TPtrC8());
++	return ETrue; // whole body in one part
++	}
++
++void CHTTPClient::ReleaseData()
++	{
++	}
++
++TInt CHTTPClient::OverallDataSize()
++	{
++	return iPostBody ? iPostBody->Length() : 0;
++	}
++
++TInt CHTTPClient::Reset()
++	{
++	return KErrNone;
++	}
++
+ void CHTTPClient::SetHeaderL(RHTTPHeaders aHeaders, TInt aHdrField,
+ 		const TDesC8 &aHdrValue)
+ 	{
+@@ -86,6 +122,11 @@ void CHTTPClient::SendRequestL(THTTPMethod aMethod, const TDesC8 &aUrl)
+ 			method = HTTP::EGET;
+ 			break;
+ 			}
++		case EPost:
++			{
++			method = HTTP::EPOST;
++			break;
++			}
+ 			
+ 		default:
+ 			// Other methods not yet implemented
+@@ -107,6 +148,13 @@ void CHTTPClient::SendRequestL(THTTPMethod aMethod, const TDesC8 &aUrl)
+ 	CancelRequest(); // Cancel previous transaction if opened
+ 	iTransaction = iSession.OpenTransactionL(uri, *iObserver, methodStr);
+ 	DEBUG(_L("Transaction #%d created"), iTransaction.Id());
++	if (aMethod == EPost)
++		{
++		RHTTPRequest req = iTransaction.Request();
++		SetHeaderL(req.GetHeaderCollection(), HTTP::EContentType,
++				iPostContentType ? *iPostContentType : KNullDesC8());
++		req.SetBody(*this);
++		}
+ 	iObserver->iLastError = KErrNone;
+ 	iTransaction.SubmitL();
+ 	iIsRequestActive = ETrue;
+diff --git a/HTTPClient.h b/HTTPClient.h
+index e48502c..7484c97 100644
+--- a/HTTPClient.h
++++ b/HTTPClient.h
+@@ -28,7 +28,7 @@ class MHTTPClientObserver;
+  *  callbacks. This will cause panic. (FixMe)
+  * 
+  */
+-class CHTTPClient : public CBase
++class CHTTPClient : public CBase, public MHTTPDataSupplier
+ 	{
+ 	// Constructors and destructor
+ public:
+@@ -44,6 +44,8 @@ protected:
+ public:
+ 	// ToDo: Add other methods (POST, HEAD, etc...)
+ 	void GetL(const TDesC8 &aUrl);
++	// POST with a small in-memory body (e7: beaconDB geolocation)
++	void PostL(const TDesC8 &aUrl, const TDesC8 &aContentType, const TDesC8 &aBody);
+ 	void SetUserAgentL(const TDesC8 &aDes);
+ 	void SetHeaderL(TInt aHdrField, const TDesC8 &aHdrValue); // For session
+ 	void CancelRequest();
+@@ -55,9 +57,19 @@ protected:
+ 	enum THTTPMethod
+ 		{
+ 		// ToDo: Add other methods (POST, HEAD, etc...)
+-		EGet
++		EGet,
++		EPost
+ 		};
+ 	
++	HBufC8* iPostBody;
++	HBufC8* iPostContentType;
++	
++	// From MHTTPDataSupplier (request body for POST)
++	TBool GetNextDataPart(TPtrC8& aDataPart);
++	void ReleaseData();
++	TInt OverallDataSize();
++	TInt Reset();
++	
+ 	RHTTPSession iSession;
+ 	MHTTPClientObserver* iObserver;
+ 	RHTTPTransaction iTransaction;

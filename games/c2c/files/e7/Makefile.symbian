@@ -1,0 +1,71 @@
+# Crash Bandicoot 2 (c2c) for the Nokia E7: the recompiled game, the PCSX core
+# and the ReARMed GPU/SPU plugins cross-compiled into libc2c.a.
+# Run inside nokia-cxx from the nokia-e7 root: `make c2c-lib`.
+# The Qt frontend (c2c.pro + e7/qt/main.cpp) links the archive and owns main().
+include /opt/symbian/cxx/symbian-cxx.mk
+
+C2C_ROOT := /work/sources/c2c
+OUT ?= /work/build/c2c-e7
+ZZ_DIR := $(OUT)/zz
+EXTRA ?=
+
+include $(C2C_ROOT)/e7/c2c.mk
+
+OPT := -O2 -fno-strict-aliasing -fomit-frame-pointer $(EXTRA)
+CFLAGS := -std=gnu11 $(OPT) -w
+CXXFLAGS := -std=gnu++11 $(OPT) -w -fno-exceptions -fno-rtti
+
+obj = $(OUT)/obj/$(1)/$(notdir $(basename $(2))).o
+GAME_O  := $(foreach f,$(C2C_GAME_C),$(call obj,game,$(f)))
+GAMEX_O := $(foreach f,$(C2C_GAME_CXX),$(call obj,gamex,$(f)))
+EMU_O   := $(foreach f,$(C2C_EMU_C),$(call obj,emu,$(f)))
+GPU_O   := $(foreach f,$(C2C_GPU_C),$(call obj,gpu,$(f)))
+GPUX_O  := $(call obj,gpux,$(RA)/plugins/gpu_unai/gpulib_if.cpp) $(OUT)/obj/gpux/old_if.o
+SPU_O   := $(foreach f,$(C2C_SPU_C),$(call obj,spu,$(f)))
+PORT_O  := $(foreach f,$(C2C_PORT_C),$(call obj,port,$(f)))
+ASM_O   := $(foreach f,$(C2C_ARM_S),$(call obj,asm,$(f)))
+BASE_O  := $(GAME_O) $(GAMEX_O) $(EMU_O) $(GPU_O) $(GPUX_O) $(SPU_O) $(PORT_O) $(ASM_O)
+
+all: $(OUT)/libc2c.a
+
+$(ZZ_DIR)/.stamp: $(C2C_ROOT)/e7/tools/zzsplit.py $(wildcard $(C2C_ROOT)/srczz/*.h)
+	python3 $(C2C_ROOT)/e7/tools/zzsplit.py $(C2C_ROOT)/srczz $(ZZ_DIR)
+	touch $@
+
+# second stage, so the wildcard sees the generated files
+$(OUT)/libc2c.a: $(ZZ_DIR)/.stamp $(BASE_O)
+	$(MAKE) -f $(C2C_ROOT)/e7/Makefile.symbian OUT=$(OUT) EXTRA="$(EXTRA)" zzobjs
+	rm -f $@ && $(SYM_AR) rcs $@ $(BASE_O) $(OUT)/obj/zz/*.o
+
+ZZ_O = $(patsubst $(ZZ_DIR)/%.c,$(OUT)/obj/zz/%.o,$(wildcard $(ZZ_DIR)/*.c))
+zzobjs: $(ZZ_O)
+$(OUT)/obj/zz/%.o: $(ZZ_DIR)/%.c $(C2C_HDRS)
+	@mkdir -p $(dir $@)
+	$(SYM_CC) $(CFLAGS) $(C2C_GAME_FLAGS) -c $< -o $@
+
+# game code includes src/*.h and the port headers: rebuild on any change
+$(GAME_O) $(GAMEX_O) $(PORT_O): $(C2C_HDRS)
+
+define rule
+$(call obj,$(1),$(2)): $(2)
+	@mkdir -p $$(dir $$@)
+	$(3) -c $$< -o $$@
+endef
+$(foreach f,$(C2C_GAME_C),$(eval $(call rule,game,$(f),$$(SYM_CC) $$(CFLAGS) $$(C2C_GAME_FLAGS))))
+$(foreach f,$(C2C_GAME_CXX),$(eval $(call rule,gamex,$(f),$$(SYM_CXX) $$(CXXFLAGS) $$(C2C_GAME_FLAGS))))
+$(foreach f,$(C2C_EMU_C),$(eval $(call rule,emu,$(f),$$(SYM_CC) $$(CFLAGS) $$(C2C_EMU_FLAGS))))
+$(foreach f,$(C2C_GPU_C),$(eval $(call rule,gpu,$(f),$$(SYM_CC) $$(CFLAGS) $$(C2C_RA_FLAGS))))
+$(foreach f,$(C2C_SPU_C),$(eval $(call rule,spu,$(f),$$(SYM_CC) $$(CFLAGS) $$(C2C_RA_FLAGS))))
+$(foreach f,$(C2C_PORT_C),$(eval $(call rule,port,$(f),$$(SYM_CC) $$(CFLAGS) $$(C2C_PORT_FLAGS))))
+# plain assembler driver: sym-gcc force-includes C prefix headers
+ASM_CC := $(SYM_GCC)/bin/arm-none-symbianelf-gcc -march=armv6k -marm -mfpu=vfp -mfloat-abi=softfp
+$(foreach f,$(C2C_ARM_S),$(eval $(call rule,asm,$(f),$$(ASM_CC) $$(C2C_RA_FLAGS))))
+$(eval $(call rule,gpux,$(RA)/plugins/gpu_unai/gpulib_if.cpp,$$(SYM_CXX) $$(CXXFLAGS) $$(C2C_RA_FLAGS) $$(C2C_UNAI_RENAME)))
+$(OUT)/obj/gpux/old_if.o: $(RA)/plugins/gpu_unai/old/if.cpp
+	@mkdir -p $(dir $@)
+	$(SYM_CXX) $(CXXFLAGS) $(C2C_RA_FLAGS) -c $< -o $@
+
+clean:
+	rm -rf $(OUT)/obj $(OUT)/zz $(OUT)/libc2c.a
+
+.PHONY: all clean zzobjs

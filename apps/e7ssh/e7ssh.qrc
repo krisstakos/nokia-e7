@@ -1,0 +1,43 @@
+<RCC>
+    <qresource prefix="/">
+        <file>appicon.svg</file>
+        <file>qml/ExtraKeys.qml</file>
+        <file>qml/Field.qml</file>
+        <file>qml/Glyph.qml</file>
+        <file>qml/HelpSheet.qml</file>
+        <file>qml/HomePage.qml</file>
+        <file>qml/HostSheet.qml</file>
+        <file>qml/IconButton.qml</file>
+        <file>qml/KeySheet.qml</file>
+        <file>qml/main.qml</file>
+        <file>qml/PaneMenu.qml</file>
+        <file>qml/Pane.qml</file>
+        <file>qml/PrimaryButton.qml</file>
+        <file>qml/PromptCard.qml</file>
+        <file>qml/Sheet.qml</file>
+        <file>qml/SmallButton.qml</file>
+        <file>qml/Toggle.qml</file>
+        <file>qml/Workspace.qml</file>
+        <file>qml/T.js</file>
+        <file>icons/back.svg</file>
+        <file>icons/chevron.svg</file>
+        <file>icons/close.svg</file>
+        <file>icons/copy.svg</file>
+        <file>icons/disconnect.svg</file>
+        <file>icons/edit.svg</file>
+        <file>icons/grid.svg</file>
+        <file>icons/help.svg</file>
+        <file>icons/home.svg</file>
+        <file>icons/keyboard.svg</file>
+        <file>icons/key.svg</file>
+        <file>icons/more.svg</file>
+        <file>icons/paste.svg</file>
+        <file>icons/plus.svg</file>
+        <file>icons/refresh.svg</file>
+        <file>icons/server.svg</file>
+        <file>icons/settings.svg</file>
+        <file>icons/single.svg</file>
+        <file>icons/terminal.svg</file>
+        <file>icons/trash.svg</file>
+    </qresource>
+</RCC>

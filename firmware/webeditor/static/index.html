@@ -1,0 +1,1689 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ROFS Editor</title>
+<style>
+:root{
+  --bg:#f6f7f9; --panel:#fff; --line:#dfe3e8; --text:#1d2329; --muted:#66707a; --accent:#2563eb; --accent-ink:#fff;
+  --add:#15803d; --mod:#b45309; --del:#b91c1c; --hid:#7c3aed; --sel:#e8efff; --warn-bg:#fff4e5; --warn-line:#f0b45a;
+  --code:#f1f3f5; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#111418; --panel:#191d22; --line:#2b3138; --text:#e3e7eb; --muted:#9aa4ad; --accent:#5b8cff; --accent-ink:#0b0f14;
+  --add:#4ade80; --mod:#fbbf24; --del:#f87171; --hid:#c4a1ff; --sel:#1f2b45; --warn-bg:#2b2112; --warn-line:#8a6420; --code:#20252b;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;height:100vh;display:flex;flex-direction:column}
+button,select,input,textarea{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:5px 11px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+button.danger{color:var(--del)}
+button:disabled{opacity:.5;cursor:default}
+input[type=text],select,textarea{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:5px 8px}
+header{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+header h1{font-size:15px;margin:0 10px 0 0}
+header .grow{flex:1}
+.badge{font-size:12px;padding:1px 7px;border-radius:10px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+main{flex:1;display:grid;grid-template-columns:minmax(260px,24%) 1fr minmax(300px,26%);min-height:0}
+main>section{overflow:auto;min-height:0;border-right:1px solid var(--line)}
+main>section:last-child{border-right:0}
+.pane-h{position:sticky;top:0;background:var(--bg);padding:8px 10px;border-bottom:1px solid var(--line);display:flex;gap:6px;align-items:center;z-index:1}
+.pane-h input{flex:1;min-width:0}
+.tree{padding:4px 0 20px}
+.row{display:flex;align-items:center;gap:4px;padding:1px 8px;cursor:pointer;white-space:nowrap;user-select:none}
+.row:hover{background:var(--code)}
+.row.sel{background:var(--sel)}
+.row .caret{width:14px;color:var(--muted);flex:none;text-align:center}
+.row .nm{overflow:hidden;text-overflow:ellipsis}
+.row .sz{margin-left:auto;color:var(--muted);font-size:12px;padding-left:8px}
+.hidden-entry .nm{color:var(--hid);text-decoration:line-through}
+.st{font-size:11px;font-weight:700;padding:0 4px;border-radius:3px;flex:none}
+.st-add{color:var(--add)} .st-mod{color:var(--mod)} .st-hide{color:var(--hid)} .st-del{color:var(--del)} .st-unhide{color:var(--muted)}
+.detail{padding:16px 20px 40px}
+.detail h2{font-size:16px;margin:0 0 4px;word-break:break-all;font-family:var(--mono)}
+.sub{color:var(--muted);margin-bottom:14px}
+.actions{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 16px}
+table.kv{border-collapse:collapse;margin:8px 0 14px}
+table.kv td{padding:3px 14px 3px 0;vertical-align:top}
+table.kv td:first-child{color:var(--muted)}
+table.list{border-collapse:collapse;width:100%}
+table.list td{padding:4px 8px;border-bottom:1px solid var(--line)}
+table.list tr{cursor:pointer} table.list tr:hover{background:var(--code)}
+.mono{font-family:var(--mono);font-size:12.5px}
+textarea.editor{width:100%;min-height:360px;font-family:var(--mono);font-size:13px;resize:vertical;white-space:pre;tab-size:4}
+pre.hex{background:var(--code);padding:10px;border-radius:6px;overflow:auto;font-size:12px}
+.drop{border:2px dashed var(--line);border-radius:8px;padding:18px;text-align:center;color:var(--muted);margin:14px 0}
+.drop.over{border-color:var(--accent);color:var(--accent)}
+.card{margin:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px}
+.card h3{margin:0 0 8px;font-size:14px}
+.chg{display:flex;gap:6px;padding:2px 0;cursor:pointer;font-family:var(--mono);font-size:12px;word-break:break-all}
+.chg:hover{text-decoration:underline}
+.chg .restore{padding:0 6px;font-size:12px;line-height:18px;flex:none;opacity:.6} .chg:hover .restore{opacity:1} .chg .restore:hover{text-decoration:none}
+.meter{height:8px;border-radius:4px;background:var(--code);overflow:hidden;margin:6px 0}
+.meter>div{height:100%;background:var(--accent)}
+.meter.over>div{background:var(--del)}
+.check{display:flex;gap:6px;font-size:13px}
+.ok{color:var(--add)} .bad{color:var(--del)}
+.warn{background:var(--warn-bg);border:1px solid var(--warn-line);border-radius:6px;padding:8px 10px;margin:10px 0;font-size:13px}
+.note{font-size:12px;color:var(--muted)}
+.empty{padding:60px 20px;text-align:center;color:var(--muted)}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:8px 14px;border-radius:6px;display:none;max-width:80vw;z-index:9}
+#toast.err{background:var(--del);color:#fff}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);width:min(640px,94vw);padding:18px}
+dialog::backdrop{background:rgba(0,0,0,.4)}
+.fwlist{max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:6px;margin:6px 0 12px}
+.fwlist label{display:flex;gap:8px;padding:5px 8px;border-bottom:1px solid var(--line);cursor:pointer;font-family:var(--mono);font-size:12px}
+.fwlist label:hover{background:var(--code)}
+.fwlist .s{margin-left:auto;color:var(--muted)}
+.busy{position:fixed;inset:0;background:rgba(0,0,0,.25);display:none;align-items:center;justify-content:center;z-index:8}
+.busy div{background:var(--panel);padding:14px 20px;border-radius:8px;border:1px solid var(--line)}
+@media (max-width:900px){ main{grid-template-columns:1fr} main>section{border-right:0;border-bottom:1px solid var(--line);max-height:none} }
+.tabs{display:flex;gap:4px}
+.tabs button{border-radius:6px 6px 0 0;border-bottom:2px solid transparent}
+.tabs button.on{border-color:var(--line);border-bottom-color:var(--accent);font-weight:600}
+.tabs .cnt{font-size:11px;color:var(--mod);margin-left:4px}
+.hero{max-width:640px;margin:60px auto;text-align:center}
+.hero .drop{padding:50px 20px;font-size:16px}
+.steps{text-align:left;color:var(--muted);font-size:13px;margin:18px auto;max-width:520px}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:1px 9px 1px 7px;border-radius:999px;border:1px solid var(--line);
+  background:var(--panel);color:var(--muted);font-size:12px;line-height:18px;cursor:pointer;white-space:nowrap}
+.chip:hover{border-color:var(--accent);color:var(--text)}
+.chip .chev{display:inline-block;transition:transform .15s;font-size:9px}
+.chip.open{background:var(--sel);color:var(--text);border-color:var(--accent)}
+.chip.open .chev{transform:rotate(90deg)}
+.plist{border:1px solid var(--line);border-radius:8px;margin:4px 0 6px;max-height:280px;overflow:auto;background:var(--panel)}
+.prow{display:grid;grid-template-columns:46px 1fr auto;align-items:center;gap:8px;padding:4px 10px;font-size:12.5px;border-bottom:1px solid var(--line)}
+.prow:last-child{border-bottom:0}
+.prow:nth-child(even){background:var(--bg)}
+.prow .st{text-align:center;font-size:10px;letter-spacing:.04em;border:1px solid currentColor;border-radius:4px;padding:0 3px;opacity:.85}
+.ppath{font-family:var(--mono);word-break:break-all;color:var(--text);min-width:0}
+.ppath .dir{color:var(--muted)}
+.ppath.link{cursor:pointer;border-radius:3px}
+.ppath.link:hover .base{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+.ppath.link:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.layer{font-size:10.5px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:0 7px;white-space:nowrap}
+.layer.core{border-style:dashed}
+.pline{grid-column:2 / 4;font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+.info{cursor:help;color:var(--muted);margin-left:6px;font-size:13px}
+tr[title]{cursor:help}
+.seg{display:flex;width:100%;margin-bottom:6px}
+.seg button{flex:1;border-radius:0}
+.seg button:first-child{border-radius:6px 0 0 6px} .seg button:last-child{border-radius:0 6px 6px 0;margin-left:-1px}
+#modeSw{flex-wrap:wrap;gap:4px} #modeSw button{flex:1 1 auto;border-radius:6px;margin:0;padding:5px 8px;white-space:nowrap} #modeSw .cnt{margin-left:5px;font-size:11px}
+.seg button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+.partline{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:2px 0}
+.risk{font-size:11px;font-weight:700;letter-spacing:.03em;padding:0 7px;border-radius:999px;border:1px solid currentColor;white-space:nowrap;text-transform:uppercase}
+.risk-low{color:var(--add)} .risk-medium{color:var(--mod)} .risk-high{color:var(--del)} .risk-blocked{color:var(--muted);border-style:dashed}
+.rlist{margin:4px 0 8px;padding:0;list-style:none;font-size:12.5px}
+.rlist li{display:grid;grid-template-columns:78px 1fr;gap:8px;padding:2px 0;align-items:baseline}
+.imeter{position:relative;height:12px;border-radius:6px;background:var(--code);overflow:hidden;margin:6px 0 2px}
+.imeter>div{position:absolute;top:0;bottom:0}
+.imeter .cur{background:var(--muted);left:0} .imeter .add{background:var(--accent)} .imeter.over .add{background:var(--del)}
+.ifilter{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.ifilter button.on{border-color:var(--accent);background:var(--sel)}
+.irow{display:grid;grid-template-columns:28px 1fr auto auto;gap:8px;align-items:center;padding:6px 4px;border-bottom:1px solid var(--line)}
+.irow.blocked{opacity:.7}
+.idetail{padding:0 0 10px 36px;border-bottom:1px solid var(--line)}
+.prow .st.st-same{color:var(--muted)} .prow .st.st-repl{color:var(--del)}
+.preason{grid-column:2 / 4;font-size:11.5px;color:var(--muted)}
+.twcard{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin:14px 0;overflow:hidden}
+.twhead{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:12px 14px;background:var(--code)}
+.twhead>div{flex:1 1 220px;min-width:0}
+.twall{flex:none}
+.twhead h3{margin:0;font-size:15px}
+.twall{display:inline-flex;gap:6px;align-items:center}
+.twall button{padding:3px 10px;font-size:13px}
+.twrow{display:flex;gap:10px 20px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:11px 14px;border-top:1px solid var(--line)}
+.twtxt{flex:1 1 300px;min-width:0}
+.twset{display:flex;flex-direction:column;gap:5px;align-items:flex-end;flex:none}
+.twseg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.twseg button{border:0;border-left:1px solid var(--line);border-radius:0;display:flex;flex-direction:column;align-items:center;min-width:86px;padding:4px 10px;line-height:1.3}
+.twseg button:first-child{border-left:0}
+.twseg button span{font-size:12px;color:var(--muted)}
+.twseg button.on{background:var(--accent);color:var(--accent-ink)}
+.twseg button.on span{color:inherit}
+.twset input{width:84px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:2px 6px}
+.twset input.twbad{border-color:var(--del);outline:1px solid var(--del)}
+.twrisk{color:var(--del);border-color:var(--del)}
+.twbar{position:sticky;bottom:0;z-index:1;margin:14px -20px -40px;padding:10px 20px;background:var(--panel);border-top:1px solid var(--line);display:flex;gap:10px;align-items:center}
+</style>
+</head>
+<body>
+<header>
+  <h1>ROFS Editor</h1>
+  <select id="projSel" aria-label="Project"></select>
+  <button id="newBtn" title="Start from a firmware .zip or a single .fpsx. The original file is never modified.">New project…</button>
+  <button id="delProjBtn" class="danger" title="Delete this project and its built files from the workspace. The original firmware file is not touched.">Delete project</button>
+  <span class="grow"></span>
+  <div id="tabs" class="tabs" role="tablist" aria-label="Partition"></div>
+</header>
+<main id="main">
+  <section>
+    <div class="pane-h" style="flex-wrap:wrap"><div id="modeSw" class="seg" style="display:none"></div><input id="filter" type="text" placeholder="Filter files…" aria-label="Filter"></div>
+    <div id="tree" class="tree"></div>
+  </section>
+  <section><div id="detail" class="detail"></div></section>
+  <section id="side"></section>
+</main>
+
+<dialog id="newDlg">
+  <h3 style="margin-top:0">New project</h3>
+  <p class="note">Give it the whole firmware <b>.zip</b> (e.g. a Reborn or Delight CFW zip) or a single <b>.fpsx</b>. Every ROFS inside is unpacked for editing; the original is never modified.</p>
+  <div><b>From the firmware folder</b></div>
+  <div id="fwList" class="fwlist"></div>
+  <div><b>…or upload</b> <input id="fwUpload" type="file" accept=".zip,.fpsx"></div>
+  <p><label>Project name <input id="projName" type="text" placeholder="e.g. my-cfw"></label></p>
+  <div id="newMsg" class="note"></div>
+  <div class="actions" style="justify-content:flex-end">
+    <button id="newCancel">Cancel</button>
+    <button id="newCreate" class="primary">Create</button>
+  </div>
+</dialog>
+<div id="busy" class="busy"><div id="busyMsg">Working…</div></div>
+<div id="toast" role="status"></div>
+
+<script>
+'use strict';
+// ---------------------------------------------------------------- helpers
+const $ = id => document.getElementById(id);
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'class') e.className = v;
+    else if (v === true) e.setAttribute(k, '');
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const k of kids.flat(Infinity)) if (k != null && k !== false) e.append(k instanceof Node ? k : String(k));
+  return e;
+}
+const fmt = n => n == null ? '' : n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(2) + ' MB';
+const hex = n => '0x' + n.toString(16).padStart(8, '0');
+const short = p => p.split('/').pop();
+let toastT;
+function toast(msg, err) { const t = $('toast'); t.textContent = msg; t.className = err ? 'err' : ''; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', err ? 7000 : 2500); }
+function busy(msg) { $('busyMsg').textContent = msg || 'Working…'; $('busy').style.display = msg === false ? 'none' : 'flex'; }
+async function api(method, url, body, raw) {
+  const opt = { method, headers: { 'X-ROFS': '1' } };
+  if (body !== undefined) {
+    if (raw) opt.body = body; else { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+  }
+  const r = await fetch(url, opt);
+  const ct = r.headers.get('content-type') || '';
+  const data = ct.includes('json') ? await r.json() : await r.text();
+  if (!r.ok) throw new Error((data && data.error) || r.statusText);
+  return data;
+}
+const P = () => '/api/projects/' + encodeURIComponent(S.proj);
+const PP = () => P() + '/parts/' + encodeURIComponent(S.part);
+const CP = () => P() + '/parts/' + encodeURIComponent((S.comp && S.comp.via) || S.part) + '/components';   // checklist target
+const q = path => '?path=' + encodeURIComponent(path);
+function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } }
+
+// ---------------------------------------------------------------- state
+const S = { proj: null, meta: null, part: null, data: null, sel: { type: 'dir', path: '/' }, open: new Set(['/']), index: {} };
+
+async function loadProjects(select) {
+  const list = await api('GET', '/api/projects');
+  const sel = $('projSel'); sel.replaceChildren();
+  if (!list.length) sel.append(el('option', { value: '' }, '(no projects)'));
+  for (const p of list) sel.append(el('option', { value: p.name }, `${p.name}  ·  ${p.source_name}`));
+  const want = select || store('rofs.proj');
+  S.proj = list.find(p => p.name === want) ? want : (list[0] && list[0].name) || null;
+  sel.value = S.proj || '';
+  $('delProjBtn').disabled = !S.proj;
+  if (S.proj) await openProject(); else renderEmpty();
+}
+async function openProject() {
+  store('rofs.proj', S.proj);
+  S.meta = await api('GET', P());
+  const want = store('rofs.part.' + S.proj);
+  S.part = S.meta.parts.some(p => p.id === want) ? want : S.meta.parts[0].id;
+  await openPart();
+}
+async function openPart() {
+  store('rofs.part.' + S.proj, S.part);
+  S.open = new Set(store('rofs.open.' + S.proj + '.' + S.part) || ['/']);
+  S.sel = { type: 'dir', path: '/' };
+  S.comp = null; S.simple = false; S.tw = {}; S.pop = {};
+  await refresh();
+  loadComponents(true);
+}
+async function loadComponents(first) {
+  const part = S.part;
+  if (first) { const t = setTimeout(() => S.part === part && !S.comp && toast('Analysing apps (first time takes ~20 s)…'), 800); setTimeout(() => clearTimeout(t), 60000); }
+  try {
+    let c = await api('GET', PP() + '/components');
+    // lower layer (ROFS1/ROFS2 without its own checklist): show the top layer's checklist, saved there
+    if (!c.supported && /^rofs[12]$/.test(part) && S.meta.parts.some(p => p.id === 'rofs3')) {
+      c = await api('GET', P() + '/parts/rofs3/components');
+      if (c.supported) c.via = 'rofs3';
+    }
+    if (S.part !== part) return; S.comp = c.supported ? c : null;
+  }
+  catch (e) { S.comp = null; }
+  if (first && S.comp) { const v = store('rofs.simple.' + S.proj + '.' + S.part); S.simple = v === 'import' && S.comp.mode === 'apps' ? 'import' : v === 'tweaks' && S.comp.tweaks ? 'tweaks' : v === 'packages' && S.meta.preinstall ? 'packages' : v !== false; }
+  renderDetail(); renderSide();
+}
+function setSimple(on) { S.simple = on; store('rofs.simple.' + S.proj + '.' + S.part, on); renderDetail(); }
+async function refresh() {
+  [S.data, S.meta] = await Promise.all([api('GET', PP() + '/tree'), api('GET', P())]);
+  S.index = {};
+  (function walk(n) { S.index[n.path] = { type: 'dir', node: n }; n.dirs.forEach(walk); n.files.forEach(f => S.index[f.path] = { type: 'file', node: f }); })(S.data.tree);
+  if (!S.index[S.sel.path]) S.sel = { type: 'dir', path: '/' };
+  renderTabs(); renderTree(); renderDetail(); renderSide();
+}
+function renderTabs() {
+  $('tabs').replaceChildren(...S.meta.parts.map(p => {
+    const n = S.meta.change_counts[p.id] || 0;
+    return el('button', { class: p.id === S.part ? 'on' : '', role: 'tab', title: `${p.partition} in ${short(p.fpsx)} · ROFS @ ${hex(p.rofs_addr)}`,
+      onclick: () => { if (p.id !== S.part) { S.part = p.id; openPart().catch(e => toast(e.message, true)); } } },
+      p.id.toUpperCase(), el('span', { class: 'note' }, ' ' + short(p.fpsx).replace(/^.*?\.(\w+)\.fpsx$/i, '$1')), n ? el('span', { class: 'cnt' }, n) : null);
+  }));
+}
+
+// ---------------------------------------------------------------- empty state: drop the zip here
+function renderEmpty() {
+  $('tree').replaceChildren(); $('side').replaceChildren(); $('tabs').replaceChildren();
+  const z = el('div', { class: 'drop' }, el('b', {}, 'Drop your firmware .zip here'), el('br'), el('span', { class: 'note' }, 'or a single .fpsx — or click to choose'));
+  z.addEventListener('click', () => filePicker(fs => fs[0] && uploadSource(fs[0])));
+  z.addEventListener('dragover', e => { e.preventDefault(); z.classList.add('over'); });
+  z.addEventListener('dragleave', () => z.classList.remove('over'));
+  z.addEventListener('drop', e => { e.preventDefault(); z.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) uploadSource(f); });
+  $('detail').replaceChildren(el('div', { class: 'hero' }, el('h2', { style: 'font-family:inherit' }, 'Modify a Nokia firmware'), z,
+    el('ol', { class: 'steps' },
+      el('li', {}, 'Drop the zip. Every ROFS partition inside (ROFS3, ROFS1 in core…) is unpacked into an editable tree.'),
+      el('li', {}, 'Add, replace, edit, delete or hide files.'),
+      el('li', {}, 'Press Build: changed partitions are repacked, checked, the .vpl CRCs are updated, and you download a zip with the same layout, ready for the flasher.')),
+    el('button', { onclick: openNew }, 'Or pick one from the firmware folder…')));
+}
+async function uploadSource(file, name) {
+  name = name || suggest(file.name);
+  if (!/\.(zip|fpsx)$/i.test(file.name)) return toast('Expecting a .zip or .fpsx', true);
+  busy('Uploading 0%');
+  try {
+    await new Promise((res, rej) => {
+      const x = new XMLHttpRequest();
+      x.open('PUT', '/api/projects/' + encodeURIComponent(name) + '/source?filename=' + encodeURIComponent(file.name));
+      x.setRequestHeader('X-ROFS', '1');
+      x.upload.onprogress = e => busy(`Uploading ${Math.round(e.loaded / e.total * 100)}%`);
+      x.upload.onload = () => busy('Unpacking firmware… (large core files take a few seconds)');
+      x.onload = () => { if (x.status < 300) res(); else { let m = x.statusText; try { m = JSON.parse(x.responseText).error; } catch (e) {} rej(new Error(m)); } };
+      x.onerror = () => rej(new Error('upload failed'));
+      x.send(file);
+    });
+    busy(false); await loadProjects(name); toast('Firmware unpacked');
+    return true;
+  } catch (e) { busy(false); toast(e.message, true); throw e; }
+}
+
+// ---------------------------------------------------------------- tree
+const STL = { add: 'NEW', mod: 'MOD', hide: 'HIDE', del: 'DEL', unhide: 'UNHIDE' };
+const RESTORE_TIP = {
+  add: 'Restore original: this file is not in the original image, so it is removed.',
+  mod: 'Restore original: put the original contents back.',
+  del: 'Restore original: put the deleted file back from the original image.',
+  hide: 'Restore original: remove this hidden entry, so the lower-layer file shows again.',
+  unhide: 'Restore original: put back the hidden entry the original image had.' };
+async function restoreOrig(path, kind) {
+  const what = { add: 'Remove ' + path + ' (it is not in the original image)?', mod: 'Throw away your changes to ' + path + ' and restore the original contents?',
+    del: 'Bring back the original ' + path + '?', hide: 'Remove the hidden entry for ' + path + '?', unhide: 'Put back the original hidden entry for ' + path + '?' }[kind] || 'Restore ' + path + ' to the original?';
+  if (!confirm(what)) return;
+  const r = await op({ op: 'restore', path });
+  if (!r) return;
+  if (S.comp) await loadComponents().catch(() => {});
+  if (S.index[path]) select(S.index[path].type, path); else if (S.sel.path === path) select('dir', S.index[parentOf(path)] ? parentOf(path) : '/');
+}
+const openKey = () => 'rofs.open.' + S.proj + '.' + S.part;
+function select(type, path) {
+  S.simple = false;
+  S.sel = { type, path };
+  const parts = path.split('/').filter(Boolean); let a = '/';
+  for (const x of (type === 'file' ? parts.slice(0, -1) : parts)) { a += x + '/'; S.open.add(a); }
+  store(openKey(), [...S.open]);
+  renderTree(); renderDetail();
+}
+function renderTree() {
+  const f = $('filter').value.trim().toLowerCase();
+  const out = [];
+  function matches(n) { return n.files.some(x => x.path.toLowerCase().includes(f)) || n.dirs.some(matches); }
+  function dir(n, depth) {
+    if (f && !matches(n) && !n.path.toLowerCase().includes(f)) return;
+    const open = f ? true : S.open.has(n.path);
+    const dirty = n.files.some(x => x.status);
+    out.push(el('div', {
+      class: 'row' + (S.sel.path === n.path ? ' sel' : ''), style: `padding-left:${8 + depth * 14}px`,
+      onclick: e => { if (e.target.classList.contains('caret') || S.sel.path === n.path) { open ? S.open.delete(n.path) : S.open.add(n.path); store(openKey(), [...S.open]); } select('dir', n.path); }
+    }, el('span', { class: 'caret' }, (n.dirs.length || n.files.length) ? (open ? '▾' : '▸') : ''), el('span', { class: 'nm' }, n.path === '/' ? 'ROFS root /' : n.name + '/'),
+       dirty ? el('span', { class: 'st st-mod', title: 'contains changes' }, '•') : null));
+    if (!open) return;
+    for (const d of n.dirs) dir(d, depth + 1);
+    for (const x of n.files) {
+      if (f && !x.path.toLowerCase().includes(f)) continue;
+      out.push(el('div', {
+        class: 'row' + (x.hidden ? ' hidden-entry' : '') + (S.sel.path === x.path ? ' sel' : ''), style: `padding-left:${22 + depth * 14}px`,
+        title: x.hidden ? 'hidden entry: masks this path in lower ROFS layers' : x.path, onclick: () => select('file', x.path)
+      }, el('span', { class: 'nm' }, x.name), x.status ? el('span', { class: 'st st-' + x.status }, STL[x.status]) : null,
+         el('span', { class: 'sz' }, x.hidden ? 'hidden' : fmt(x.size))));
+    }
+  }
+  dir(S.data.tree, 0);
+  $('tree').replaceChildren(...out);
+}
+
+// ---------------------------------------------------------------- uploads into the ROFS
+async function putFile(path, blob) { return api('PUT', PP() + '/raw' + q(path), blob, true); }
+async function uploadList(dirPath, items) {           // items: [{rel, file}]
+  if (!items.length) return;
+  let i = 0;
+  try {
+    for (const it of items) { busy(`Uploading ${++i}/${items.length}: ${it.rel}`); await putFile(dirPath + it.rel, it.file); }
+    toast(`Added ${items.length} file(s)`);
+  } catch (e) { toast(e.message, true); }
+  busy(false); await refresh();
+}
+async function entriesFromDrop(dt) {
+  const out = [];
+  async function walk(entry, prefix) {
+    if (entry.isFile) { const file = await new Promise((r, j) => entry.file(r, j)); out.push({ rel: prefix + file.name, file }); }
+    else if (entry.isDirectory) {
+      const reader = entry.createReader(); let batch;
+      do { batch = await new Promise((r, j) => reader.readEntries(r, j)); for (const e of batch) await walk(e, prefix + entry.name + '/'); } while (batch.length);
+    }
+  }
+  const ents = [...dt.items].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+  if (ents.length) { for (const e of ents) await walk(e, ''); }
+  else for (const f of dt.files) out.push({ rel: f.name, file: f });
+  return out;
+}
+function dropZone(dirPath) {
+  const z = el('div', { class: 'drop' }, 'Drop files or folders here to add them to ', el('span', { class: 'mono' }, dirPath));
+  z.addEventListener('dragover', e => { e.preventDefault(); z.classList.add('over'); });
+  z.addEventListener('dragleave', () => z.classList.remove('over'));
+  z.addEventListener('drop', async e => { e.preventDefault(); z.classList.remove('over'); uploadList(dirPath, await entriesFromDrop(e.dataTransfer)); });
+  return z;
+}
+function filePicker(onFiles, folder) {
+  const inp = el('input', { type: 'file', multiple: !folder, webkitdirectory: folder || false, style: 'display:none' });
+  inp.addEventListener('change', () => { onFiles([...inp.files]); inp.remove(); });
+  document.body.append(inp); inp.click();
+}
+
+// ---------------------------------------------------------------- ops
+async function op(body, msg) {
+  try { const r = await api('POST', PP() + '/op', body); toast(msg || r.msg); await refresh(); return r; }
+  catch (e) { toast(e.message, true); }
+}
+const parentOf = p => p.replace(/[^/]+\/?$/, '') || '/';
+
+// ---------------------------------------------------------------- detail pane
+function renderModeSwitch() {
+  const sw = $('modeSw');
+  if (!S.comp) { sw.style.display = 'none'; return; }
+  sw.style.display = 'flex';
+  const label = S.comp.mode === 'apps' ? '☑ Checklist' : '☑ Languages checklist';
+  sw.replaceChildren(el('button', { class: S.simple === true ? 'on' : '', title: 'Tick what you want on the phone; the tool works out the files.', onclick: () => setSimple(true) }, label),
+    S.comp.mode === 'apps' ? el('button', { class: S.simple === 'import' ? 'on' : '', title: 'Copy apps from another firmware project (e.g. a different CFW) into this one, with everything they need.', onclick: () => setSimple('import') }, '⇩ Import') : null,
+    S.comp.tweaks ? el('button', { class: S.simple === 'tweaks' ? 'on' : '', title: 'Animation speed, touch, vibration, Wi-Fi, camera and call log settings that the phone\'s menus do not offer.', onclick: () => setSimple('tweaks') }, '⚙ Phone settings') : null,
+    S.meta.preinstall ? el('button', { class: S.simple === 'packages' ? 'on' : '', title: 'Choose .sis packages that the phone installs by itself after flashing.', onclick: () => setSimple('packages') },
+      '📦 Packages', S.meta.preinstall.items.length ? el('span', { class: 'cnt' }, S.meta.preinstall.items.length) : null) : null,
+    el('button', { class: S.simple ? '' : 'on', title: 'Browse and edit individual files (advanced).', onclick: () => setSimple(false) }, '📁 Files'));
+}
+function renderDetail() {
+  renderModeSwitch();
+  const box = $('detail');
+  if (S.simple === 'import' && S.comp) return box.replaceChildren(...importView());
+  if (S.simple === 'tweaks' && S.comp && S.comp.tweaks) return box.replaceChildren(...tweaksView(S.comp.tweaks));
+  if (S.simple === 'packages' && S.meta.preinstall) return box.replaceChildren(...packagesView(S.meta.preinstall).flat().filter(Boolean));
+  if (S.simple && S.comp) return box.replaceChildren(...(S.comp.mode === 'apps' ? appsView(S.comp) : simpleView(S.comp)));
+  const it = S.index[S.sel.path];
+  if (!it) return box.replaceChildren();
+  if (it.type === 'dir') return box.replaceChildren(...dirView(it.node));
+  box.replaceChildren(el('div', { class: 'note' }, 'Loading…'));
+  const want = S.sel.path, part = S.part;
+  api('GET', PP() + '/info' + q(want)).then(info => { if (S.sel.path === want && S.part === part) box.replaceChildren(...fileView(it.node, info)); })
+    .catch(e => box.replaceChildren(el('div', { class: 'bad' }, e.message)));
+}
+function dirView(n) {
+  const nodes = [
+    el('h2', {}, n.path),
+    el('div', { class: 'sub' }, `${S.part.toUpperCase()} · ${n.dirs.length} folder(s), ${n.files.filter(f => !f.hidden).length} file(s), ${n.files.filter(f => f.hidden).length} hidden entr(ies)`),
+    el('div', { class: 'actions' },
+      el('button', { class: 'primary', onclick: () => filePicker(fs => uploadList(n.path, fs.map(f => ({ rel: f.name, file: f })))) }, 'Add files…'),
+      el('button', { onclick: () => filePicker(fs => uploadList(n.path, fs.map(f => ({ rel: f.webkitRelativePath || f.name, file: f }))), true) }, 'Add folder…'),
+      el('button', { onclick: async () => { const nm = prompt('New folder name'); if (nm) { await op({ op: 'mkdir', path: n.path + nm }); select('dir', n.path + nm + '/'); } } }, 'New folder'),
+      el('button', { onclick: async () => {
+        const nm = prompt('New text file name (UTF-8)', 'new.txt'); if (!nm) return;
+        try { await api('POST', PP() + '/text', { path: n.path + nm, text: '', encoding: 'utf-8', bom: '', crlf: true }); await refresh(); select('file', n.path + nm); } catch (e) { toast(e.message, true); }
+      } }, 'New text file'),
+      el('button', { title: 'Adds a deletion entry: the file with this path in a lower ROFS layer (e.g. ROFS2) disappears on the phone', onclick: () => { const nm = prompt('Name of the lower-layer file to hide in ' + n.path); if (nm) op({ op: 'hide', path: n.path + nm }); } }, 'Hide a lower-layer file…'),
+      n.path !== '/' ? el('button', { title: 'Copy this whole folder, and everything the programs in it need, into another firmware project.', onclick: () => sendTo([n.path]) }, 'Copy to another firmware…') : null,
+      n.path !== '/' ? el('button', { class: 'danger', onclick: () => { if (confirm(`Remove folder ${n.path} and everything in it?`)) op({ op: 'rmdir', path: n.path }).then(() => select('dir', parentOf(n.path))); } }, 'Delete folder') : null),
+    dropZone(n.path),
+  ];
+  const rows = [
+    ...n.dirs.map(d => el('tr', { onclick: () => select('dir', d.path) }, el('td', { class: 'mono' }, d.name + '/'), el('td', {}, ''), el('td', {}, ''))),
+    ...n.files.map(f => el('tr', { onclick: () => select('file', f.path) },
+      el('td', { class: 'mono' + (f.hidden ? ' hidden-entry' : '') }, f.hidden ? el('s', {}, f.name) : f.name),
+      el('td', { class: 'note' }, f.hidden ? 'hidden' : fmt(f.size)),
+      el('td', {}, f.status ? el('span', { class: 'st st-' + f.status }, STL[f.status]) : ''))),
+  ];
+  if (rows.length) nodes.push(el('table', { class: 'list' }, el('tbody', {}, rows)));
+  else nodes.push(el('div', { class: 'note' }, 'Empty folder (empty folders are kept in the image).'));
+  return nodes;
+}
+function fileView(node, info) {
+  const path = info.path;
+  if (info.hidden) return [
+    el('h2', {}, path), el('div', { class: 'sub' }, 'Hidden entry'),
+    el('p', {}, 'This entry has no data. On the phone it hides the file with the same path in a lower ROFS layer (ROFS3 hides ROFS2/ROFS1 files). CFWs use this to remove apps (Reborn and Delight both hide the FM transmitter this way).'),
+    el('div', { class: 'actions' },
+      el('button', { onclick: () => op({ op: 'unhide', path }).then(() => select('dir', parentOf(path))) }, 'Remove hidden entry (file comes back)'),
+      el('button', { onclick: () => filePicker(async fs => { if (fs[0]) { try { await putFile(path, fs[0]); toast('Replaced with real file'); await refresh(); select('file', path); } catch (e) { toast(e.message, true); } } }) }, 'Replace with a real file…'),
+      node.status ? el('button', { title: RESTORE_TIP[node.status], onclick: () => restoreOrig(path, node.status) }, '↺ Restore original') : null),
+  ];
+  const nodes = [
+    el('h2', {}, path),
+    el('div', { class: 'sub' }, fmt(info.size), ' · md5 ', el('span', { class: 'mono' }, info.md5), node.status ? [' · ', el('span', { class: 'st st-' + node.status }, STL[node.status])] : null),
+    el('div', { class: 'actions' },
+      node.status ? el('button', { class: 'primary', title: RESTORE_TIP[node.status], onclick: () => restoreOrig(path, node.status) }, '↺ Restore original') : null,
+      el('a', { href: PP() + '/raw' + q(path), download: node.name }, el('button', {}, 'Download')),
+      el('button', { title: 'Copy this file, and everything it needs, into another firmware project (opens that project\'s import page).', onclick: () => sendTo([path]) }, 'Copy to another firmware…'),
+      el('button', { onclick: () => filePicker(async fs => { if (!fs[0]) return; busy('Uploading…'); try { await putFile(path, fs[0]); toast('Replaced'); } catch (e) { toast(e.message, true); } busy(false); await refresh(); }) }, 'Replace…'),
+      el('button', { onclick: async () => { const nm = prompt('Rename to', node.name); if (nm && nm !== node.name) { const r = await op({ op: 'rename', path, new: nm }); if (r) select('file', r.msg); } } }, 'Rename'),
+      el('button', { class: 'danger', title: 'Removes the file from this image. A file with the same path in a lower layer becomes visible again.', onclick: () => { if (confirm('Delete ' + path + '?')) op({ op: 'delete', path }).then(() => select('dir', parentOf(path))); } }, 'Delete'),
+      el('button', { class: 'danger', title: 'Removes the file and leaves a hidden entry, so lower layers cannot show through.', onclick: () => { if (confirm('Delete ' + path + ' and hide it in lower layers?')) op({ op: 'delete', path, mask: true }); } }, 'Delete + hide')),
+  ];
+  if (info.e32) {
+    const e = info.e32;
+    nodes.push(el('h3', {}, 'Symbian executable'), el('table', { class: 'kv' }, el('tbody', {},
+      [['Type', e.type], ['UID2 / UID3', e.uid2 + ' / ' + e.uid3], ['SID / VID', e.sid + ' / ' + e.vid], ['Capabilities', e.caps.join(', ') || 'none'], ['Compression', e.compression], ['Built', e.built]]
+        .map(([k, v]) => el('tr', {}, el('td', {}, k), el('td', { class: 'mono' }, v))))));
+  }
+  if (info.text) {
+    const t = info.text;
+    const ta = el('textarea', { class: 'editor', spellcheck: 'false' }); ta.value = t.text;
+    const save = el('button', { class: 'primary', disabled: true, onclick: async () => {
+      try { await api('POST', PP() + '/text', { path, text: ta.value, encoding: t.encoding, bom: t.bom, crlf: t.crlf }); toast('Saved'); t.text = ta.value; save.disabled = true; await refresh(); }
+      catch (err) { toast(err.message, true); } } }, 'Save');
+    ta.addEventListener('input', () => save.disabled = ta.value === t.text);
+    ta.addEventListener('keydown', ev => { if ((ev.ctrlKey || ev.metaKey) && ev.key === 's') { ev.preventDefault(); if (!save.disabled) save.click(); } });
+    nodes.push(el('div', { class: 'actions', style: 'align-items:center' }, save,
+      el('span', { class: 'note' }, `${t.encoding}${t.bom ? ' with BOM' : ''}, ${t.crlf ? 'CRLF' : 'LF'} line endings, kept on save · Ctrl+S`)), ta);
+  } else {
+    const b = info.head.match(/../g) || []; const lines = [];
+    for (let i = 0; i < b.length; i += 16) {
+      const row = b.slice(i, i + 16);
+      lines.push(i.toString(16).padStart(4, '0') + '  ' + row.join(' ').padEnd(48) + '  ' + row.map(h => { const c = parseInt(h, 16); return c >= 32 && c < 127 ? String.fromCharCode(c) : '.'; }).join(''));
+    }
+    nodes.push(el('h3', {}, 'First ' + b.length + ' bytes'), el('pre', { class: 'hex' }, lines.join('\n')));
+  }
+  return nodes;
+}
+
+// ---------------------------------------------------------------- simple mode: language checklist
+// ---------------------------------------------------------------- preinstalled .sis packages
+async function uploadPackages(files) {
+  files = files.filter(f => /\.sisx?$/i.test(f.name) || (toast(f.name + ': choose .sis or .sisx files', true), false));
+  const bad = [], mass = []; let n = 0;
+  for (const f of files) {
+    busy(`Adding ${f.name}…`);
+    try {
+      const r = await api('PUT', P() + '/preinstall?filename=' + encodeURIComponent(f.name), f, true); n++;
+      if (r.item.where === 'mass') mass.push(r.item.name);
+    } catch (e) { bad.push(e.message); }
+  }
+  busy(false);
+  if (files.length) await refresh();
+  if (bad.length) toast(bad.join(' · '), true);
+  else if (mass.length) toast(`Too big for the firmware, set to install from the mass memory: ${mass.join(', ')}`);
+  else if (n) toast(`${n} package(s) added, press Build`);
+}
+const now = () => { const d = new Date(), z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
+function packagesView(K) {
+  const set = async (i, b, msg) => {
+    busy('Saving…');
+    try { await api('POST', P() + '/preinstall', { id: i.id, ...b }); await refresh(); toast(msg || 'Saved, press Build'); }
+    catch (e) { toast(e.message, true); }
+    busy(false);
+  };
+  const pick = (i, key, label, opts) => {
+    const s = el('select', { 'aria-label': `${label} for ${i.name}`, onchange: () => set(i, { [key]: s.value }) }, ...opts.map(([v, t]) => el('option', { value: v }, t)));
+    s.value = i[key]; return s;
+  };
+  const z = el('div', { class: 'drop', role: 'button', tabindex: '0' }, el('b', {}, 'Drop .sis files here'), ' or click to choose');
+  z.addEventListener('click', () => filePicker(uploadPackages));
+  z.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); z.click(); } });
+  z.addEventListener('dragover', e => { e.preventDefault(); z.classList.add('over'); });
+  z.addEventListener('dragleave', () => z.classList.remove('over'));
+  z.addEventListener('drop', e => { e.preventDefault(); z.classList.remove('over'); uploadPackages([...e.dataTransfer.files]); });
+  const FILE = { rofs1: 'core.fpsx', rofs3: 'ROFS3' }, mass = K.items.filter(i => i.where === 'mass'), core = K.parts.includes('rofs1');
+  return [
+    el('h2', { style: 'font-family:inherit' }, 'Preinstalled packages'),
+    el('div', { class: 'sub' }, 'The phone installs these by itself at the first start after flashing. Each one is installed once: if you remove it on the phone later, it stays removed. A hard reset installs it again.'),
+    z,
+    K.items.length ? el('table', { class: 'kv', style: 'width:100%' }, el('tbody', {}, ...K.items.map(i => el('tr', {},
+      el('td', { style: 'color:var(--text)' }, el('b', {}, i.name), el('div', { class: 'note' }, [i.version, fmt(i.size), i.vendor, i.uid].filter(Boolean).join(' · ')),
+        i.signed ? null : el('div', { class: 'note bad' }, 'Not signed: the phone may refuse it.'),
+        i.where === 'rom' && !i.place ? el('div', { class: 'note bad' }, 'No room for it in the firmware.')
+          : i.place ? el('div', { class: 'note' }, 'Goes into ' + (FILE[i.place] || i.place.toUpperCase())) : null),
+      el('td', {}, el('div', { class: 'note' }, 'Install to'), pick(i, 'drive', 'Install to', [['c', 'C: phone memory'], ['e', 'E: mass memory']])),
+      el('td', {}, el('div', { class: 'note' }, 'Package file'), pick(i, 'where', 'Package file', [['rom', 'Inside the firmware'], ['mass', 'From mass memory']])),
+      el('td', { style: 'text-align:right;white-space:nowrap' },
+        el('button', { class: 'danger', title: 'Take it off this list. An app already on the phone stays there.', onclick: () => set(i, { remove: true }, 'Removed') }, 'Remove'))))))
+      : el('div', { class: 'note' }, 'No packages yet.'),
+    el('h2', { style: 'font-family:inherit;margin-top:22px;font-size:14px' }, 'Room in the firmware'),
+    ...K.layers.map(l => el('div', {},
+      el('div', { class: 'partline' }, el('span', {}, FILE[l.id] || l.id.toUpperCase()), el('span', { class: 'note' }, `${fmt(l.used)} of ${fmt(l.free)} used by packages`)),
+      el('div', { class: 'meter' }, el('div', { style: `width:${Math.min(100, l.free ? l.used / l.free * 100 : 0)}%` })))),
+    K.dropped.length ? el('details', {}, el('summary', { class: 'note' }, `To make room, the build leaves ${K.dropped.length} app file(s) out of core.fpsx that your ROFS3 already hides`),
+      el('div', { class: 'note mono' }, ...K.dropped.map(p => el('div', {}, p))),
+      el('div', { class: 'note' }, 'The phone does not see them now either. Your project keeps them: show the app again, or remove packages, and the next build puts them back.')) : null,
+    mass.length ? el('div', { class: 'warn' }, el('b', {}, 'Copy to the phone yourself: '), `put these files in a folder called "Preinstall" on the mass memory (${K.mass_dir}), with exactly these names. They are installed at the next start after that.`,
+      ...mass.map(i => el('div', { class: 'mono', style: 'margin-top:4px' }, el('a', { href: P() + '/preinstall/file?id=' + i.id, download: i.file }, i.file)))) : null,
+    K.swaps.length ? [el('h2', { style: 'font-family:inherit;margin-top:26px' }, 'Newer system files'),
+      el('div', { class: 'sub' }, 'Built in instead of the firmware\'s own, so there is nothing to install. They go into core.fpsx. Not tested on a phone yet; to undo, clear the tick, build and flash again.'),
+      el('table', { class: 'kv', style: 'width:100%' }, el('tbody', {}, ...K.swaps.map(s => el('tr', { title: s.path },
+        el('td', { style: 'width:28px' }, el('input', { id: 'swap-' + s.id, type: 'checkbox', checked: s.on, disabled: !s.on && !!s.error,
+          onchange: async e => {
+            const on = e.target.checked; busy('Saving…');
+            try { await api('POST', P() + '/preinstall', { swap: s.id, on }); await refresh(); toast('Saved, press Build'); }
+            catch (err) { e.target.checked = !on; toast(err.message, true); }
+            busy(false);
+          } })),
+        el('td', { style: 'color:var(--text)' }, el('label', { for: 'swap-' + s.id }, el('b', {}, s.label)), el('div', { class: 'note' }, `${s.desc} ${fmt(s.size)}.`),
+          s.error ? el('div', { class: 'note bad' }, s.error) : null))))),
+      K.swaps.some(s => s.on) ? el('div', { class: 'warn' }, K.parts.includes('rofs3') ? 'Flash core.fpsx and ROFS3 from the same build. ' : 'Flash core.fpsx. ',
+        'If "WLAN Utilities" or "MBedTLS library" is in the phone\'s list of installed apps, that copy on C: is used instead of the built-in one. Uninstall it to use the built-in one.') : null] : null,
+    K.items.length ? el('div', { class: 'warn' }, core ? 'Flash both core.fpsx and ROFS3 from the same build: packages are in one, the installer lines in the other. ' : 'Only ROFS3 changes for these packages. ',
+      'Give the phone a few minutes after the first start. If a package cannot be installed, the phone tries again at the next two starts and then shows a notice. Not tested on a phone yet.') : null,
+  ];
+}
+
+// ---------------------------------------------------------------- phone settings (tweaks)
+function tweaksView(tw) {
+  const pend = S.tw, pops = tw.popups || [], pp = S.pop, where = ((S.comp.via || S.part)).toUpperCase();
+  const saved = t => t.value, want = t => t.id in pend ? pend[t.id] : t.value;
+  const fmt = (t, v) => v === null ? 'mixed' : v + (t.unit === '%' ? '%' : t.unit ? ' ' + t.unit : '');
+  const set = (t, v) => { if (v === saved(t)) delete pend[t.id]; else pend[t.id] = v; paint(); };
+  const valid = (t, v) => v === t.stock || (Number.isFinite(v) && v >= t.lo && v <= t.hi && (!t.whole || Number.isInteger(v)));
+  const painters = [], cards = [];
+  const sum = el('span', { class: 'note' });
+  const applyBtn = el('button', { class: 'primary', title: `Save these values into ${where}. Nothing is flashed yet: press Build afterwards.` }, 'Apply');
+  const undoBtn = el('button', { title: 'Forget the changes that are not applied yet.', onclick: () => { S.tw = {}; S.pop = {}; renderDetail(); } }, 'Discard');
+  const paint = () => {
+    painters.forEach(f => f());
+    const ch = tw.items.filter(t => t.id in pend), bad = ch.filter(t => !valid(t, pend[t.id]));
+    const on = tw.items.filter(t => saved(t) !== t.stock).length + pops.filter(p => p.hidden).length, n = ch.length + pops.filter(p => p.id in pp).length;
+    sum.textContent = bad.length ? `Out of range: ${bad.map(t => t.label).join(', ')}.`
+      : n ? `${n} change(s) not applied yet.` : on ? `${on} of ${tw.items.length + pops.length} settings differ from the firmware.` : 'Everything is at the firmware\'s own value.';
+    sum.className = bad.length ? 'bad' : 'note';
+    applyBtn.disabled = !n || !!bad.length; undoBtn.disabled = !n;
+  };
+  const presets = (items, name) => el('span', { class: 'twall' }, el('span', { class: 'note' }, name),
+    ...[['Current', 'stock', 'Back to the firmware\'s own values'], ['Safe', 'safe', 'Use the mild suggestion'], ['Max', 'max', 'Use the strongest suggestion']].map(([l, k, h]) =>
+      el('button', { title: h + (name ? ' for every setting on this page.' : ' for this whole group.'), onclick: () => { items.forEach(t => set(t, t[k])); if (name && k === 'stock') setPops(false); } }, l)));
+  const setPop = (p, v) => { if (p.error && v && !p.hidden) return; if (v === p.hidden) delete pp[p.id]; else pp[p.id] = v; };
+  const setPops = v => { pops.forEach(p => setPop(p, v)); paint(); };
+  const row = t => {
+    const opts = [['Current', t.stock, 'The firmware\'s own value.'], [t.names[0], t.safe, 'Mild suggestion.'], [t.names[1], t.max, 'Strongest suggestion.']];
+    const btns = opts.map(([l, v, h]) => el('button', { title: h, onclick: () => set(t, v) }, el('b', {}, l), el('span', {}, fmt(t, v))));
+    const inp = el('input', { type: 'number', min: t.lo, max: t.hi, step: t.whole ? 1 : 'any', 'aria-label': t.label + ', own value', title: `Your own value, ${t.lo} to ${t.hi}${t.unit ? ' ' + t.unit : ''}` });
+    inp.oninput = () => set(t, inp.value === '' ? NaN : +inp.value);
+    const chip = el('span', { class: 'badge' }), risk = el('span', { class: 'badge twrisk' }, 'may not work');
+    const tr = el('div', { class: 'twrow' },
+      el('div', { class: 'twtxt' }, el('div', {}, el('b', {}, t.label), ' ', chip, ' ', risk, tip(`Changes ${t.files > 1 ? t.files + ' files: ' : ''}${t.path}`)),
+        el('div', {}, t.info), el('div', { class: 'note' }, '⚖ ' + t.trade)),
+      el('div', { class: 'twset' }, el('div', { class: 'twseg', role: 'group', 'aria-label': t.label }, ...btns),
+        el('label', { class: 'note' }, 'own value ', inp, ' ' + t.unit)));
+    painters.push(() => {
+      const v = want(t);
+      // two suggestions can be the same number (HD video): mark only the first
+      let hit = false;
+      btns.forEach((b, i) => { const on = !hit && opts[i][1] === v; hit = hit || on; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+      if (document.activeElement !== inp) inp.value = v === null || Number.isNaN(v) ? '' : v;
+      inp.classList.toggle('twbad', t.id in pend && !valid(t, v));
+      chip.textContent = t.id in pend ? 'not applied' : v !== t.stock ? 'changed' : '';
+      chip.style.display = chip.textContent ? '' : 'none';
+      chip.style.color = t.id in pend ? 'var(--mod)' : 'var(--add)';
+      risk.style.display = t.risky !== null && v > t.risky ? '' : 'none';
+    });
+    return tr;
+  };
+  for (const g of tw.groups) {
+    const items = tw.items.filter(t => t.group === g.key);
+    cards.push(el('section', { class: 'twcard' }, el('div', { class: 'twhead' }, el('div', {}, el('h3', {}, g.label), el('div', { class: 'note' }, g.info)), presets(items, '')),
+      ...items.map(row)));
+  }
+  if (pops.length) {
+    const err = (pops.find(p => p.error) || {}).error;
+    cards.unshift(el('section', { class: 'twcard' },
+      el('div', { class: 'twhead' }, el('div', {}, el('h3', {}, 'Pop-ups'), el('div', { class: 'note' }, 'Tick the messages you no longer want to see. Low battery and memory warnings are not offered here on purpose.')),
+        el('span', { class: 'twall' }, el('button', { title: 'Back to the firmware: every pop-up is shown.', onclick: () => setPops(false) }, 'Show all'),
+          el('button', { title: 'Tick every pop-up in this list.', onclick: () => setPops(true) }, 'Hide all'))),
+      err ? el('div', { class: 'warn', style: 'margin:10px 14px' }, err) : null,
+      ...pops.map(p => {
+        const box = el('input', { type: 'checkbox', id: 'pop-' + p.id, onchange: () => { setPop(p, box.checked); paint(); } });
+        const chip = el('span', { class: 'badge' });
+        painters.push(() => {
+          box.checked = p.id in pp ? pp[p.id] : p.hidden;
+          box.disabled = !!p.error && !p.hidden;
+          chip.textContent = p.id in pp ? 'not applied' : p.hidden ? 'hidden' : '';
+          chip.style.display = chip.textContent ? '' : 'none';
+          chip.style.color = p.id in pp ? 'var(--mod)' : 'var(--add)';
+        });
+        return el('div', { class: 'twrow', style: 'justify-content:flex-start;flex-wrap:nowrap;align-items:flex-start' }, box,
+          el('div', { class: 'twtxt' }, el('div', {}, el('label', { for: 'pop-' + p.id }, el('b', {}, 'Hide ' + p.label)), ' ', chip, ' ',
+            el('span', { class: 'badge', title: p.via === 'rofs1' ? 'Patches ' + short(p.path) + ' in the core image: flash core.fpsx too.' : 'A firmware setting.' }, p.via.toUpperCase()), tip('Changes ' + p.path)),
+            el('div', {}, p.info), el('div', { class: 'note' }, '⚖ ' + p.trade)));
+      }),
+      el('div', { class: 'note', style: 'padding:10px 14px;border-top:1px solid var(--line)' }, 'ROFS1 items patch system files in the core image, so they need the new core.fpsx flashed. They work together with "Restart" in the power key menu. Not tried on a phone yet.')));
+  }
+  applyBtn.onclick = async () => {
+    busy(Object.keys(pp).length ? 'Saving phone settings and pop-ups…' : 'Saving phone settings…');
+    try { const r = await api('POST', CP(), { tweaks: { ...pend }, popups: { ...pp } }); S.tw = {}; S.pop = {}; toast(r.msg); await refresh(); await loadComponents(); }
+    catch (e) { toast(e.message, true); }
+    busy(false);
+  };
+  paint();
+  return [
+    el('h2', { style: 'font-family:inherit' }, 'Phone settings'),
+    el('div', { class: 'sub' }, `Firmware values that the phone's own menus don't offer. "Current" is what the firmware ships with; Safe and Max are suggestions. Saved in ${where}, so you can always go back.`),
+    el('div', { class: 'warn' }, el('b', {}, 'Good to know: '), 'the phone\'s programs do read these settings, but the Safe and Max values have not been tried on a phone yet. Change one group at a time. ',
+      'If the phone already stored its own copy of a setting, the new value only shows after ', el('code', {}, '*#7370#'), ', which erases C:. Try without it first.'),
+    el('div', { style: 'margin:12px 0' }, presets(tw.items, 'Everything: ')),
+    ...cards,
+    el('div', { class: 'twbar' }, applyBtn, undoBtn, sum,
+      el('span', { class: tw.space.status === 'fits' ? 'note' : 'bad', style: 'margin-left:auto', title: 'The edited animation files are the biggest part. If it gets too full, put an animation group back to Current.' },
+        `${where}: ${Math.round(tw.space.size / 1024)} of ${Math.round(tw.space.capacity / 1024)} KB used`))];
+}
+
+function simpleView(c) {
+  const keep = new Set(c.languages.filter(l => l.enabled).map(l => l.code));
+  const drop = new Set(c.extras.filter(x => x.present === 0).map(x => x.key));
+  let def = keep.has(c.default) ? c.default : [...keep][0];
+  const sum = el('div', { class: 'note' }), defSel = el('select', { 'aria-label': 'Default language' });
+  const applyBtn = el('button', { class: 'primary', title: 'Remove unticked languages, restore ticked ones and rewrite the language list. Nothing is flashed yet: press Build afterwards.' }, 'Apply');
+  defSel.title = 'The language the phone uses after flashing (marked ,d in languages.txt).';
+  function update() {
+    defSel.replaceChildren(...c.languages.filter(l => keep.has(l.code)).map(l => el('option', { value: l.code }, l.name)));
+    if (!keep.has(def)) def = [...keep][0];
+    defSel.value = def;
+    let now = 0, after = 0;
+    for (const l of c.languages) { now += l.present ? l.bytes * l.present / l.files : 0; after += keep.has(l.code) ? l.bytes : 0; }
+    for (const x of c.extras) { now += x.present ? x.bytes : 0; after += drop.has(x.key) ? 0 : x.bytes; }
+    const d = after - now;
+    sum.textContent = keep.size ? (Math.abs(d) < 1 ? 'No change from the current state.' : d < 0 ? `Frees about ${fmt(-d)}.` : `Adds back about ${fmt(d)}.`) : 'Keep at least one language.';
+    applyBtn.disabled = !keep.size;
+  }
+  defSel.onchange = () => { def = +defSel.value; };
+  const langRows = c.languages.map(l => {
+    const cb = el('input', { type: 'checkbox', id: 'lang' + l.code });
+    cb.checked = keep.has(l.code);
+    cb.onchange = () => { cb.checked ? keep.add(l.code) : keep.delete(l.code); update(); };
+    const lt = `${l.name}: menus, help, predictive text, keyboard layouts and voice data (${l.files} files). Unticked: removed from ROFS2 and from the phone's language list. Ticked again: restored from the original.`;
+    return el('tr', { title: lt }, el('td', {}, cb),
+      el('td', {}, el('label', { for: 'lang' + l.code }, el('b', {}, l.name)), el('span', { class: 'note' }, ` · code ${String(l.code).padStart(2, '0')}`),
+        l.orig_default ? el('span', { class: 'badge', style: 'margin-left:6px' }, 'original default') : null,
+        !l.listed ? el('span', { class: 'note' }, ' · not in languages.txt') : null),
+      el('td', { class: 'note', style: 'text-align:right' }, `${l.files} files · ${fmt(l.bytes)}`));
+  });
+  const extraRows = c.extras.map(x => {
+    const cb = el('input', { type: 'checkbox', id: 'ex' + x.key });
+    cb.checked = !drop.has(x.key);
+    cb.onchange = () => { cb.checked ? drop.delete(x.key) : drop.add(x.key); update(); };
+    return el('tr', { title: x.label + '. Ticked = keep, unticked = removed from ROFS2.' }, el('td', {}, cb), el('td', {}, el('label', { for: 'ex' + x.key }, x.label)),
+      el('td', { class: 'note', style: 'text-align:right' }, `${x.files} files · ${fmt(x.bytes)}`));
+  });
+  applyBtn.onclick = async () => {
+    busy('Updating the language pack…');
+    try {
+      const r = await api('POST', CP(), { keep: [...keep], default: def, drop_extras: [...drop] });
+      toast(r.msg); await refresh(); await loadComponents();
+    } catch (e) { toast(e.message, true); }
+    busy(false);
+  };
+  update();
+  return [
+    el('h2', { style: 'font-family:inherit' }, 'Languages on the phone'),
+    el('div', { class: 'sub' }, `${S.part.toUpperCase()} is the language pack. Untick what you don't need; the files are removed and the language list is updated. Tick again later to bring them back.`),
+    el('table', { class: 'kv', style: 'width:100%' }, ...langRows),
+    el('div', {}, 'Phone starts in ', defSel),
+    c.extras.length ? [el('h3', { style: 'margin:18px 0 4px' }, 'Optional extras'), el('div', { class: 'note' }, 'Not tied to a language. Ticked = keep.'),
+      el('table', { class: 'kv', style: 'width:100%' }, ...extraRows)] : null,
+    el('div', { class: 'actions', style: 'align-items:center' }, applyBtn, sum),
+    el('div', { class: 'note' }, 'Then press Build on the right to get the flashable file. ',
+      el('a', { href: '#', onclick: e => { e.preventDefault(); setSimple(false); } }, 'Browse the individual files instead'), '.'),
+  ].flat().filter(Boolean);
+}
+
+function tip(text) { return text ? el('span', { class: 'info', title: text, 'aria-label': text }, 'ⓘ') : null; }
+async function goToFile(pid, path) {
+  if (S.part !== pid) {
+    store('rofs.simple.' + S.proj + '.' + pid, false);      // land in the file view, not the checklist
+    S.part = pid; await openPart();
+  }
+  if (S.index[path]) select('file', path); else toast('Not found in ' + pid.toUpperCase() + ': ' + path, true);
+}
+function pathList(a) {
+  const where = x => x.in === 'core' ? 'core image' : x.in.toUpperCase();
+  return el('div', { class: 'plist' }, a.paths.map(x => {
+    const cut = x.path.lastIndexOf('/') + 1;
+    const p = [el('span', { class: 'dir' }, x.path.slice(0, cut)), el('span', { class: 'base' }, x.path.slice(cut))];
+    const browsable = x.in !== 'core';
+    return el('div', { class: 'prow' },
+      el('span', { class: 'st ' + (x.action === 'edit' ? 'st-mod' : 'st-hide'),
+        title: x.action === 'edit' ? (x.menu ? 'An edited copy of the menu layout goes into ROFS3 without this app\'s entry. The phone reads the layout only after *#7780# (restore factory settings) or a full flash' : x.line ? 'An edited copy of this script goes into ROFS3 without the line shown' : 'An edited copy of this file with your new address goes into ROFS3') + '; the original stays in ' + where(x) + '.'
+                                   : 'A hide marker for this path goes into ROFS3; the file itself stays in ' + where(x) + ' but the phone no longer sees it.' },
+        x.action === 'edit' ? 'EDIT' : 'HIDE'),
+      browsable
+        ? el('span', { class: 'ppath link', role: 'link', tabindex: 0, title: 'Open in the ' + x.in.toUpperCase() + ' file browser',
+            onclick: () => goToFile(x.in, x.path), onkeydown: e => { if (e.key === 'Enter') goToFile(x.in, x.path); } }, p)
+        : el('span', { class: 'ppath', title: 'Not in any ROFS image in this project, so probably in the compressed core image (or absent, which is harmless).' }, p),
+      el('span', { class: 'layer' + (browsable ? '' : ' core') }, where(x)),
+      x.line ? el('div', { class: 'pline' }, '− ' + x.line) : null);
+  }));
+}
+function chip(label, title, onOpen) {
+  const c = el('button', { class: 'chip', type: 'button', title, 'aria-expanded': 'false' }, el('span', { class: 'chev' }, '▶'), label);
+  c.onclick = () => { const open = !c.classList.contains('open'); c.classList.toggle('open', open); c.setAttribute('aria-expanded', open); onOpen(open); };
+  return c;
+}
+function appsView(c) {
+  const remove = new Set(c.apps.filter(a => a.removed).map(a => a.key));
+  const sum = el('div', { class: 'note' });
+  const applyBtn = el('button', { class: 'primary', title: 'Save the ticks above into ROFS3 (hide markers and edited scripts). Nothing is flashed yet: press Build afterwards.' }, 'Apply');
+  const orig = new Set(remove);
+  const del = new Set(c.apps.filter(a => a.deleted).map(a => a.key)), origDel = new Set(del);
+  const deletable = a => a.paths.filter(p => p.action === 'hide' && p.in && p.in !== 'core').length;
+  const modeUi = {}, cbs = {};
+  let showAgainRef = null;
+  const widgetsOf = k => c.apps.filter(w => w.app === k);
+  const al = c.applist || { supported: false };
+  let alWant = al.on, alAgain = false, alManual = false;
+  function update() {
+    const add = [...remove].filter(k => !orig.has(k)).length, back = [...orig].filter(k => !remove.has(k)).length;
+    const sw = [...remove].filter(k => orig.has(k) && del.has(k) !== origDel.has(k)).length;
+    const nd = [...remove].filter(k => del.has(k)).length;
+    // removing or bringing back apps/widgets needs the one-time refresh to run again: arm it unless the user chose
+    if (!alManual && al.supported && al.on && alWant) { alAgain = !!(add || back); if (showAgainRef) showAgainRef(); }
+    const alCh = alWant !== al.on || alAgain;
+    sum.textContent = (add || back || sw ? `${add} item(s) to remove, ${back} to bring back` + (sw ? `, ${sw} switched between hide and delete` : '') + '.' : alCh ? '' : 'No change from the current state.') +
+      (alCh ? ` App-list refresh: ${alWant ? (alAgain && al.on ? 'run once more' : 'on') : 'off'}.` : '') +
+      (nd ? ` ${nd} will be DELETED for real.` : '');
+    delWarn.style.display = nd ? '' : 'none';
+    for (const [k, f] of Object.entries(modeUi)) f();
+    for (const w of c.apps) if (w.app && cbs[w.key]) {
+      const gone = remove.has(w.app);
+      cbs[w.key].disabled = gone; cbs[w.key].checked = !remove.has(w.key);
+      cbs[w.key].title = gone ? `Removed with ${(c.apps.find(a => a.key === w.app) || {}).name || 'its app'}: it does not work without it.` : w.info;
+    }
+  }
+  const groups = [...c.groups, ...new Set(c.apps.map(a => a.group).filter(g => !c.groups.includes(g)))];
+  const rows = groups.map(g => {
+    const apps = c.apps.filter(a => a.group === g);
+    if (!apps.length) return null;
+    const head = g === 'Firmware add-ons' ? (c.cfw ? `Added by ${c.cfw}` : 'Added by the CFW') : g;
+    if (g === 'Home-screen widgets') return [el('h3', { style: 'margin:16px 0 4px' }, head),
+      el('div', { class: 'note' }, 'Untick to take a widget out of the "Add widget" list. A widget already on your home screen disappears after *#7780#. Widgets of an app you remove go with it.'),
+      el('table', { class: 'kv', style: 'width:100%' }, ...apps.map(a => {
+        const cb = el('input', { type: 'checkbox', id: 'app' + a.key, title: a.info }); cb.checked = !remove.has(a.key); cbs[a.key] = cb;
+        cb.onchange = () => { cb.checked ? remove.delete(a.key) : remove.add(a.key); update(); };
+        const owner = a.app && c.apps.find(x => x.key === a.app);
+        return el('tr', { title: a.info }, el('td', { style: 'width:28px' }, cb),
+          el('td', {}, el('label', { for: 'app' + a.key }, el('b', {}, a.name)), tip(a.info), owner ? el('span', { class: 'note' }, ` (needs ${owner.name})`) : null),
+          el('td', { class: 'note', style: 'text-align:right' }, el('span', { class: 'mono' }, a.paths[0] ? a.paths[0].path.split('/')[4] : '')));
+      }))];
+    return [el('h3', { style: 'margin:16px 0 4px', title: g === 'Firmware add-ons' ? 'Apps, scripts and files the custom firmware added on top of stock Nokia Belle.' : '' }, head), el('table', { class: 'kv', style: 'width:100%' }, ...apps.map(a => {
+      const cb = el('input', { type: 'checkbox', id: 'app' + a.key, title: a.info || a.name });
+      cb.checked = !remove.has(a.key);
+      cbs[a.key] = cb;
+      cb.onchange = () => {
+        cb.checked ? remove.delete(a.key) : remove.add(a.key);
+        for (const w of widgetsOf(a.key)) cb.checked ? remove.delete(w.key) : remove.add(w.key);   // widgets go and come back with their app
+        update();
+      };
+      const nDel = deletable(a);
+      let how2 = null;
+      if (nDel) {
+        const hb = el('button', { type: 'button', title: 'Hide the app (safe, the default): its files stay in the image but the phone treats them as gone.' }, 'Hide');
+        const db = el('button', { type: 'button', class: 'danger', title: `Delete for real (experimental): removes ${nDel} file(s) from the ROFS1 image, so Build rebuilds core.fpsx. Files only in the core stay hidden.` }, 'Delete');
+        hb.onclick = () => { del.delete(a.key); update(); };
+        db.onclick = () => { del.add(a.key); update(); };
+        how2 = el('span', { style: 'margin-right:8px' }, hb, db);
+        modeUi[a.key] = () => {
+          how2.style.display = remove.has(a.key) ? '' : 'none';
+          hb.classList.toggle('primary', !del.has(a.key)); db.style.fontWeight = del.has(a.key) ? '700' : '';
+          db.style.outline = del.has(a.key) ? '2px solid currentColor' : '';
+        };
+      }
+      const how = a.files ? `Hides ${a.files} file(s) in the lower layers` + (a.script ? ' and edits a boot script' : '') : 'Edits a boot script (edited copy goes into ROFS3)';
+      const detail = el('td', { colspan: 3, style: 'padding:0 0 8px 28px' });
+      const drow = el('tr', { style: 'display:none' }, detail);
+      const lbl = a.files ? `${a.files} file${a.files === 1 ? '' : 's'}` + (a.script ? ' + script' : '') : 'script change';
+      const toggle = chip(lbl, 'Show the files and where they are', show => {
+        if (show && !detail.firstChild) detail.append(pathList(a), a.kept_dlls.length ? el('div', { class: 'note' }, 'Kept (other programs use them): ' + a.kept_dlls.map(x => x + '.dll').join(', ')) : '');
+        drow.style.display = show ? '' : 'none';
+      });
+      return [el('tr', { title: (a.info ? a.info + '\n\n' : '') + how + (a.kept_dlls.length ? `\nKept because other programs use them: ${a.kept_dlls.join(', ')}` : '') },
+        el('td', { style: 'width:28px' }, cb),
+        el('td', {}, el('label', { for: 'app' + a.key }, el('b', {}, a.name)), tip(a.info),
+          a.deleted ? el('span', { class: 'st st-del', style: 'margin-left:6px', title: `${a.deleted} file(s) deleted from the ROFS1 image (not just hidden). Tick again + Apply to restore them from the original.` }, 'DELETED') : null,
+          a.note ? el('div', { class: 'note' }, '⚠ ' + a.note) : null),
+        el('td', { class: 'note', style: 'text-align:right;white-space:nowrap' }, how2, toggle)), drow];
+    }))];
+  });
+  applyBtn.onclick = async () => {
+    const newly = c.apps.filter(a => remove.has(a.key) && del.has(a.key) && !(orig.has(a.key) && origDel.has(a.key)));
+    if (newly.length) {
+      const names = newly.map(a => '  • ' + a.name).join('\n');
+      const ok = confirm('DELETE FOR REAL — EXPERIMENTAL\n\n' +
+        'The files of these apps will be deleted from the ROFS1 image, and Build will then rebuild ROFS1 inside core.fpsx (the main system partition):\n\n' +
+        (names || '  (none)') + '\n\n' +
+        '• A modified core has NOT been flash-tested yet. If the phone or the flasher rejects it, the phone will not start until you flash the original firmware again.\n' +
+        '• Keep the original firmware zip so you can flash it back.\n' +
+        '• No space is gained for you: partition sizes are fixed.\n' +
+        '• Files that live in the compressed core image are still only hidden.\n' +
+        '• Ticking an app again and pressing Apply restores its files from the original.\n\n' +
+        'Delete these files for real?');
+      if (!ok) return;
+    }
+    busy(newly.length ? 'Deleting files…' : 'Updating hidden entries…');
+    const body = { remove_apps: [...remove], delete_apps: [...remove].filter(k => del.has(k)) };
+    if (al.supported && (alWant !== al.on || alAgain)) body.applist_reset = alWant ? (alAgain && al.on ? 'again' : true) : false;
+    try { const r = await api('POST', CP(), body); toast(r.msg); await refresh(); await loadComponents(); }
+    catch (e) { toast(e.message, true); }
+    busy(false);
+  };
+  const nDeleted = c.apps.filter(a => a.deleted).length;
+  const delWarn = el('div', { style: 'display:none;margin-top:4px' }, '⚠ Delete removes the files from ROFS1, so Build rebuilds core.fpsx, the main system partition. ' +
+    'This has not been flash-tested: if it is rejected, the phone will not start until you flash the original firmware again. ' +
+    'It frees no usable space; Hide removes the app just as completely and is safer. You will be asked to confirm.');
+  const delBox = el('div', { class: 'warn', style: 'margin-top:10px' },
+    el('div', {}, 'When you untick an app, its row shows ', el('b', {}, 'Hide'), ' (default, safe) or ', el('b', {}, 'Delete'), ' (experimental: really removes its files from ROFS1).'),
+    delWarn,
+    nDeleted ? el('div', { style: 'margin-top:4px' }, `${nDeleted} app(s) are currently DELETED from ROFS1. Tick one and Apply to restore it, or choose Hide.`) : null);
+  const menuNote = el('div', { class: 'note', style: 'margin-top:10px' }, 'Removed apps are also taken out of the menu layout (an edited copy goes into ROFS3), so their icons go away. ',
+    el('b', {}, 'The phone reads the layout only after *#7780#'), ' (restore factory settings: resets settings, keeps contacts, messages, files and apps) or a full flash. Widgets of removed apps are hidden too.');
+  let alBox = null;
+  if (al.supported) {
+    const acb = el('input', { type: 'checkbox', id: 'applistReset' }); acb.checked = alWant;
+    const again = el('button', { type: 'button', title: 'The refresh has already run on the phone after an earlier flash. This gives it a new marker so it runs once more after the next flash.' }, 'Run once more after the next flash');
+    const showAgain = () => { again.style.display = alWant && al.on ? '' : 'none'; again.classList.toggle('primary', alAgain); };
+    acb.onchange = () => { alManual = true; alWant = acb.checked; if (!alWant) alAgain = false; showAgain(); update(); };
+    again.onclick = () => { alManual = true; alAgain = !alAgain; showAgain(); update(); };
+    showAgain(); showAgainRef = showAgain;
+    alBox = el('div', { class: 'card', style: 'margin:10px 0 0' },
+      el('div', {}, acb, ' ', el('label', { for: 'applistReset' }, el('b', {}, 'Refresh the phone\'s app list and widget list once, on the first boot after flashing')),
+        tip('Adds a few lines to an edited copy of Reborn\'s boot script (z:\\private\\101f80be\\sc\\clean). On the first boot after flashing it deletes the phone\'s saved app list (C:\\private\\10003a3f\\AppsListCache), so the phone rebuilds it from the firmware, and deletes the copies of hidden widgets that the home screen installed on C: (C:\\private\\200159c0\\themes\\…), so they leave the "Add widget" list. Then it leaves a marker on C: so it never runs again. Restart once more after that first boot. Your data is not touched; remove those widgets from the home screen first.')),
+      el('div', { class: 'note', style: 'margin-top:4px' }, al.on ? `On (marker ${al.marker}). It runs once per marker; if it has already run on the phone, use the button to run it again.` : 'Off. Useful when the phone keeps showing apps you removed.'),
+      el('div', { class: 'actions', style: 'margin-top:4px' }, again));
+  }
+  update();
+
+  // web addresses: Original / Custom / Blank / Delete; only modes known to be safe for a row are offered
+  const MODE_TXT = {
+    keep: ['Original', 'Keep the address the firmware author set.'],
+    custom: ['Custom', 'Point it to an address you type.'],
+    blank: ['Blank', 'The setting stays (so the app still finds it) but points to the phone itself (127.0.0.1). Nothing answers there, so the request fails at once and no data leaves the phone.'],
+    delete: ['Delete', 'Remove this entry from the default list. Only offered for list entries such as bookmarks and news feeds, never for system settings.'],
+  };
+  const urlState = {};
+  const urlRows = (c.urls || []).map(u => {
+    const st = urlState[u.key] = { mode: u.mode, value: u.value };
+    const i = el('input', { type: 'text', class: 'mono', style: 'width:100%', 'aria-label': u.label, spellcheck: 'false',
+      title: `${u.hint ? u.hint + '\n\n' : ''}Set by the firmware author: ${u.url}\nUsed in:\n${u.files.map(f => f.path).join('\n')}${u.why ? '\n\n' + u.why : ''}` });
+    const shown = () => {
+      i.value = st.mode === 'custom' ? st.value : st.mode === 'blank' ? u.blank : st.mode === 'delete' ? '(entry removed)' : u.url;
+      i.disabled = st.mode !== 'custom';
+      for (const [m, b] of Object.entries(btns)) b.classList.toggle('primary', m === st.mode);
+    };
+    i.oninput = () => { st.value = i.value; };
+    const btns = {};
+    for (const m of u.modes) btns[m] = el('button', { title: MODE_TXT[m][1], 'aria-pressed': 'false',
+      onclick: () => { st.mode = m; shown(); if (m === 'custom') i.focus(); } }, MODE_TXT[m][0]);
+    const box = el('td', { colspan: 3, style: 'padding:0 0 8px' });
+    const drow = el('tr', { style: 'display:none' }, box);
+    const changed = u.mode !== 'keep';
+    if (u.removed) {                       // its file is hidden by a checklist item: the address is not on the phone at all
+      delete urlState[u.key];
+      i.value = '(not on the phone: removed with the checklist above)'; i.disabled = true;
+      i.title = `${u.label}: the file holding this address is removed by a checklist item, so the phone never sees it.\nFirmware author's address: ${u.url}\nFile: ${u.files.map(f => f.path).join(', ')}` + (u.mode !== 'keep' ? `\nYour saved choice (${u.mode === 'custom' ? u.value : u.mode}) is kept and comes back if you tick the item again.` : '');
+      return [el('tr', { style: 'opacity:.7' },
+        el('td', { style: 'width:34%' }, el('b', {}, u.label), tip(u.hint), el('span', { class: 'st st-hide', style: 'margin-left:6px' }, 'REMOVED')),
+        el('td', {}, i), el('td', {}))];
+    }
+    const row = [el('tr', {},
+      el('td', { style: 'width:34%' }, el('b', {}, u.label), tip(u.hint), changed ? el('span', { class: 'st st-mod', style: 'margin-left:6px' }, u.mode === 'custom' ? 'CHANGED' : u.mode.toUpperCase()) : null,
+        el('div', { style: 'margin-top:3px' }, chip(`${u.files.length} file${u.files.length === 1 ? '' : 's'}`, 'Show the files that contain this address', show => {
+          if (show && !box.firstChild) box.append(pathList({ paths: u.files }));
+          drow.style.display = show ? '' : 'none';
+        }))),
+      el('td', {}, i, u.why && u.modes.length === 2 ? el('div', { class: 'note', style: 'margin-top:3px' }, u.why) : null),
+      el('td', { style: 'width:1%;white-space:nowrap' }, ...Object.values(btns))), drow];
+    shown();
+    return row;
+  });
+  const saveUrls = el('button', { class: 'primary', title: 'Write edited copies of the affected files into ROFS3. The originals in ROFS1 stay untouched; "Original" + Save undoes it.' }, 'Save addresses');
+  saveUrls.onclick = async () => {
+    const edits = {}; for (const [k, s] of Object.entries(urlState)) edits[k] = { mode: s.mode, value: (s.value || '').trim() };
+    busy('Updating addresses…');
+    try { const r = await api('POST', CP(), { url_edits: edits }); toast(r.msg); await refresh(); await loadComponents(); }
+    catch (e) { toast(e.message, true); }
+    busy(false);
+  };
+
+  // network: TCP buffer sizes (edited tcpip.ini) and the newer Wi-Fi driver, applied on their own
+  let netBox = null;
+  const tc = c.tcp || { supported: false }, wl = c.wlan || { supported: false }, mem = c.mem || {};
+  if (tc.supported || wl.supported || Object.keys(mem).length) {
+    const want = {}, rowsN = [];
+    const nsum = el('span', { class: 'note' });
+    const kb = n => Math.round(n / 1024) + ' KB';
+    const nupd = () => {
+      const ch = (tc.options || []).filter(o => want[o.key] !== tc.on[o.key]).length + (wl.supported && want.wlan !== wl.on ? 1 : 0) +
+        Object.keys(mem).filter(k => want['mem_' + k] !== mem[k].on).length;
+      nsum.textContent = ch ? `${ch} change(s) to apply.` : 'No change from the current state.';
+      nApply.disabled = !ch;
+    };
+    for (const o of tc.supported ? tc.options : []) {
+      want[o.key] = tc.on[o.key];
+      const cb = el('input', { type: 'checkbox', id: 'tcp' + o.key }); cb.checked = want[o.key];
+      cb.onchange = () => { want[o.key] = cb.checked; nupd(); };
+      const t = `Sets ${o.ini}= ${o.value} (firmware: ${o.stock}) in an edited copy of the TCP/IP settings file Z:\\private\\101f7989\\esock\\tcpip.ini, placed in ROFS3. The phone reads it at boot. Each open connection may use up to this much RAM. Untick and Apply to go back to the firmware's value.`;
+      rowsN.push(el('tr', { title: t }, el('td', { style: 'width:28px' }, cb),
+        el('td', {}, el('label', { for: 'tcp' + o.key }, el('b', {}, o.label)), tip(t))));
+    }
+    if (wl.supported) {
+      want.wlan = wl.on;
+      const cb = el('input', { type: 'checkbox', id: 'wlanDrv' }); cb.checked = wl.on; cb.disabled = wl.other || (!wl.on && wl.space.status === 'too_big');
+      cb.onchange = () => { want.wlan = cb.checked; nupd(); };
+      const sp = wl.space;
+      const room = wl.on ? '' : sp.status === 'fits' ? ' It fits.' : sp.status === 'grow'
+        ? ` ROFS3 then needs ${sp.blocks_needed} more 256 KB block(s): set "grow to" 0x${(wl.grow_to || 0).toString(16).padStart(8, '0')} under Build. A grown ROFS3 is untested on a phone.`
+        : ` It does not fit: ROFS3 would need ${kb(sp.size)} and holds ${kb(sp.capacity)}, with no room to grow. Use the tick under "📦 Packages" instead: it puts the same driver into the core.`;
+      const t = wl.info + ` Copies the driver (${kb(wl.size)}) to Z:\\sys\\bin\\wlanpdd.pdd in ROFS3, where it overrides the one in the core. Same file as Nokia's package, so if that package is installed on C: as well, nothing changes. Untick and Apply to go back to the firmware's driver.`;
+      rowsN.push(el('tr', { title: t }, el('td', { style: 'width:28px' }, cb),
+        el('td', {}, el('label', { for: 'wlanDrv' }, el('b', {}, 'Newer Wi-Fi driver (Nokia 2013 fix, Rev 6.1.1.116)')), tip(t),
+          el('div', { class: 'note' }, wl.other ? 'ROFS3 already has a different wlanpdd.pdd.' : `${kb(wl.size)}.` + room +
+            (sp.status === 'too_big' ? '' : ' Not needed if Nokia\'s "WLAN Utilities" package is installed on the phone (same driver).')))));
+    }
+    const memRows = Object.entries(mem).map(([k, o]) => {
+      want['mem_' + k] = o.on;
+      const cb = el('input', { type: 'checkbox', id: 'mem' + k }); cb.checked = o.on; cb.disabled = o.other;
+      cb.onchange = () => { want['mem_' + k] = cb.checked; nupd(); };
+      const t = o.info + ' The file (' + kb(o.size) + ') goes into ROFS3 and replaces the firmware\'s copy; untick and Apply to go back.';
+      return el('tr', { title: t }, el('td', { style: 'width:28px' }, cb),
+        el('td', {}, el('label', { for: 'mem' + k }, el('b', {}, o.label)), tip(t), o.other ? el('div', { class: 'note' }, 'ROFS3 already has a different copy of this file.') : null));
+    });
+    const nApply = el('button', { class: 'primary', title: 'Save these settings into ROFS3. Nothing is flashed yet: press Build afterwards.' }, 'Apply');
+    nApply.onclick = async () => {
+      if (wl.supported && want.wlan && !wl.on && wl.space.status === 'grow' &&
+        !confirm(`The Wi-Fi driver does not fit in ROFS3 as it is. ROFS3 has to grow by ${wl.space.blocks_needed} block(s) of 256 KB (set "grow to" under Build).\n\nA grown ROFS3 has not been tested on a phone. If the phone rejects it, flash the original ROFS3 back.\n\nAdd the driver?`)) return;
+      const body = {};
+      if (tc.supported) body.tcp_tune = Object.fromEntries(tc.options.map(o => [o.key, !!want[o.key]]));
+      if (wl.supported && want.wlan !== wl.on) body.wlan_driver = !!want.wlan;
+      if (Object.keys(mem).length) body.mem_opts = Object.fromEntries(Object.keys(mem).map(k => [k, !!want['mem_' + k]]));
+      busy('Saving network settings…');
+      try { const r = await api('POST', CP(), body); toast(r.msg); await refresh(); await loadComponents(); }
+      catch (e) { toast(e.message, true); }
+      busy(false);
+    };
+    netBox = [
+      el('h2', { style: 'font-family:inherit;margin-top:26px' }, 'Network and memory'),
+      el('div', { class: 'sub' }, 'Optional tuning. It changes ROFS3 only and takes effect after flashing it; nothing on the phone needs resetting.'),
+      el('table', { class: 'kv', style: 'width:100%' }, ...rowsN),
+      memRows.length ? [el('h3', { style: 'margin:14px 0 4px' }, 'Memory (settings from Delight)'),
+        el('div', { class: 'note' }, 'How early the phone frees memory. More free memory keeps the app in front smoother and avoids "out of memory" errors; the cost is that apps left in the background are closed sooner.'),
+        el('table', { class: 'kv', style: 'width:100%' }, ...memRows)] : null,
+      el('div', { class: 'actions', style: 'align-items:center' }, nApply, nsum)];
+    nupd();
+  }
+
+  // messaging and Bluetooth services: MMS off (ROFS3 copies, own Apply) and the native Bluetooth HID trial (ROFS1, saved at once)
+  let svcBox = null;
+  const mms = c.mms || {}, hid = S.meta.e7_hid_disabled, push = S.meta.e7_mms_push_blocked, mfeat = S.meta.e7_mms_feature_off;
+  // ROFS1 catalog switches (saved at once): one row each
+  const ecomRow = (id, on, url, body, label, t, onMsg, offMsg, warn) => el('tr', { title: t }, el('td', { style: 'width:28px' },
+    el('input', { id, type: 'checkbox', checked: on, onchange: async e => {
+      const input = e.target, v = input.checked;
+      busy('Updating the ROFS1 plugin registry…');
+      try { await api('POST', P() + url, { [body]: v }); await refresh(); toast(v ? onMsg : offMsg); }
+      catch (err) { input.checked = !v; toast(err.message, true); }
+      finally { busy(false); }
+    } })),
+    el('td', {}, el('label', { for: id }, el('b', {}, label)), tip(t),
+      el('div', { class: 'note' }, on ? 'Saved in ROFS1 (core.fpsx): it counts as the ROFS1 change on the Build card. No Apply needed; press Build to include it.'
+        : 'ROFS1 · core.fpsx. Saved immediately when ticked, no Apply needed; press Build afterwards.'),
+      on ? el('div', { class: 'warn' }, warn) : null));
+  if (Object.keys(mms).length || typeof hid === 'boolean' || typeof push === 'boolean' || typeof mfeat === 'boolean') {
+    const wantM = {}, rowsM = [];
+    const msum = el('span', { class: 'note' });
+    const mApply = el('button', { class: 'primary', title: 'Save the MMS choices into ROFS3. Nothing is flashed yet: press Build afterwards.' }, 'Apply');
+    const mupd = () => {
+      const ch = Object.keys(mms).filter(k => wantM[k] !== mms[k].on).length;
+      msum.textContent = ch ? `${ch} change(s) to apply.` : 'Apply saves only the two items above (ROFS3). Tick or untick one of them to enable it. "Block MMS completely" was saved when you ticked it.';
+      mApply.disabled = !ch;
+    };
+    for (const [k, o] of Object.entries(mms)) {
+      wantM[k] = o.on;
+      const cb = el('input', { type: 'checkbox', id: 'mms_' + k }); cb.checked = o.on; cb.disabled = o.other;
+      cb.onchange = () => { wantM[k] = cb.checked; mupd(); };
+      const stock = k === 'reject'
+        ? 'Firmware: ' + Object.entries(o.stock).map(([w, v]) => `${w} ${({ 1: 'automatic', 2: 'manual', 3: 'postponed', 4: 'off' })[v] || v}`).join(', ') + '.'
+        : 'Firmware: MMS feature ' + (o.stock ? 'on' : 'off') + '.' + (k === 'feature' ? ' Untested on a phone.' : '');
+      rowsM.push(el('tr', { title: o.info }, el('td', { style: 'width:28px' }, cb),
+        el('td', {}, el('label', { for: 'mms_' + k }, el('b', {}, o.label)), tip(o.info),
+          el('div', { class: 'note' }, o.other ? `${(c.via || S.part).toUpperCase()} already has its own copy of this file.` : stock))));
+    }
+    mApply.onclick = async () => {
+      busy('Saving MMS settings…');
+      try { const r = await api('POST', CP(), { mms: Object.fromEntries(Object.keys(mms).map(k => [k, !!wantM[k]])) }); toast(r.msg); await refresh(); await loadComponents(); }
+      catch (e) { toast(e.message, true); }
+      busy(false);
+    };
+    const hidRow = typeof hid !== 'boolean' ? null : ecomRow('e7-hid', hid, '/e7-hid', 'disabled',
+      'Stop the native Bluetooth HID service (E7 trial)',
+      'Removes the Bluetooth HID engine plugin (bthidengplugin) from the ECom registry in ROFS1, so the phone no longer runs its own ' +
+      'Bluetooth keyboard/mouse service and a game controller app can use the HID connection itself. Clearing it puts the original registry back. ' +
+      'Only offered for the verified RM-626 core.',
+      'Bluetooth HID service stopped in ROFS1, press Build', 'Original HID registration restored',
+      'Untested on hardware. Bluetooth keyboards and mice may stop working. A registry error could prevent booting.');
+    const pushRow = typeof push !== 'boolean' ? null : ecomRow('e7-mms-push', push, '/e7-mms-push', 'blocked',
+      'Block MMS completely: ignore MMS notifications (recommended for security)',
+      'Removes the MMS WAP-push handler (mmspushhandler, x-wap-application:mms.ua) from the ECom registry in ROFS1. An incoming MMS ' +
+      'arrives as a WAP-push notification over SMS; without this handler it never reaches the MMS engine, so the phone does not parse it, ' +
+      'does not download the message and never opens or renders it, whatever the MMS settings on C: say. This closes the remote ' +
+      'attack surface of the MMS parser, SMIL and image decoders. Other push messages (service messages, operator settings) keep ' +
+      'working. You can no longer receive MMS; sending still works unless you also clear the MMS feature below. Clearing it puts ' +
+      'the original registry back. Only offered for the verified RM-626 core.',
+      'MMS notifications blocked in ROFS1, press Build', 'Original MMS push handler restored',
+      'Untested on hardware: check after flashing that SMS and service messages still arrive. A registry error could prevent booting; flash the original core to undo.');
+    const featRow = typeof mfeat !== 'boolean' ? null : ecomRow('e7-mms-feature', mfeat, '/e7-mms-feature', 'off',
+      'Hide MMS from the menus: MMS feature off (ROFS1)',
+      'Clears the MMS feature flag (KFeatureIdMMS, 0xF4) in ROFS1\'s own feature list Z:\\private\\10205054\\features.dat, edited in ' +
+      'place with everything else kept (including its default range). The "Send" menus (commonui), the messaging plugins and Contacts ' +
+      'then stop offering MMS, so a long message or one with a picture is not turned into an MMS. Replaces the old ROFS3 copy of ' +
+      'features.dat, which kept the phone from booting. Clearing it puts the original file back.',
+      'MMS feature off in ROFS1, press Build', 'Original features.dat restored',
+      'Boots fine on an E7-00 (2026-12-16). It only hides offers of MMS; blocking MMS notifications is what stops incoming ones.');
+    svcBox = [
+      el('h2', { style: 'font-family:inherit;margin-top:26px' }, 'Messaging and Bluetooth'),
+      el('div', { class: 'sub' }, 'Phone services you may want off. Items marked ROFS1 change the core image and are saved at once; the others go into ROFS3 with their Apply button.'),
+      pushRow || featRow || rowsM.length ? [el('h3', { style: 'margin:14px 0 4px' }, 'MMS (picture messages)'),
+        el('div', { class: 'note' }, 'To keep MMS from being downloaded or rendered at all, use the first item. The others are a second layer ' +
+          '(retrieval Off as the default setting) and hiding MMS from the menus.'),
+        pushRow || featRow ? el('table', { class: 'kv', style: 'width:100%' }, pushRow, featRow) : null,
+        rowsM.length ? [el('div', { class: 'note', style: 'margin:12px 0 2px' }, el('b', {}, 'Second layer (ROFS3)'), ': these two are saved with the Apply button below.'),
+          el('table', { class: 'kv', style: 'width:100%' }, ...rowsM),
+          el('div', { class: 'actions', style: 'align-items:center' }, mApply, msum)] : null] : null,
+      hidRow ? [el('h3', { style: 'margin:14px 0 4px' }, 'Bluetooth'), el('table', { class: 'kv', style: 'width:100%' }, hidRow)] : null];
+    mupd();
+  }
+
+  // restyled lock-code screen (ROFS1, saved at once): checkbox + clock choice
+  let lockBox = null;
+  if (S.meta.lockscreen) {
+    const L = S.meta.lockscreen;
+    const set = async (on, clock, keylock, wipe) => {
+      busy(on ? (L.auto && L.stale ? 'Compiling secuistyle.dll, then patching SecUi.dll and SCPClient.dll in ROFS1… (about a minute)'
+                                   : 'Patching SecUi.dll and SCPClient.dll, adding secuistyle.dll to ROFS1…') : 'Putting the stock SecUi.dll, SCPClient.dll and autolock.exe back…');
+      try {
+        const body = { on };
+        if (clock) body.clock = clock;
+        if (typeof keylock === 'boolean') body.keylock = keylock;
+        if (wipe) body.wipe = wipe;
+        await api('POST', P() + '/lockscreen', body);
+        await refresh();
+        toast(wipe ? (wipe === 'real' ? 'Triggers now ERASE the phone, press Build' : wipe === 'dry' ? 'Added as a dry run, nothing is erased, press Build' : 'Wipe options removed, press Build') : typeof keylock === 'boolean' ? (keylock ? 'Locking the keys now locks the phone, press Build' : 'Stock autolock restored, press Build')
+              : clock ? 'Clock: ' + L.clocks[clock] + ', press Build' : on ? 'Restyled lock screen in ROFS1, press Build' : 'Stock lock screen restored');
+      } catch (err) { toast(err.message, true); await refresh(); }
+      finally { busy(false); }
+    };
+    const t = L.info || '';
+    lockBox = [
+      el('h2', { style: 'font-family:inherit;margin-top:26px' }, 'Lock screen'),
+      el('div', { class: 'sub' }, 'The screen that asks for the lock code, also at boot on an encrypted phone. Changes the core image (ROFS1) and is saved at once; press Build afterwards.'),
+      el('table', { class: 'kv', style: 'width:100%' }, el('tr', { title: t },
+        el('td', { style: 'width:28px' }, el('input', { id: 'lockscreen', type: 'checkbox', checked: L.on, disabled: !L.on && !!L.error,
+          onchange: e => set(e.target.checked) })),
+        el('td', {}, el('label', { for: 'lockscreen' }, el('b', {}, 'Restyled lock-code screen')), tip(t),
+          el('div', { class: 'note' }, 'ROFS1 · core.fpsx. Your wallpaper, a clock and a number pad instead of the code dialog. Covers the SecUi code queries and the lock code in Settings (SCPClient). Clear to restore the stock SecUi.dll, SCPClient.dll and autolock.exe.'),
+          L.on ? el('div', { class: 'note', style: 'margin-top:5px;display:flex;align-items:center;gap:6px' }, 'Clock',
+            el('select', { onchange: e => set(true, e.target.value) },
+              Object.entries(L.clocks || {}).map(([k, v]) => el('option', { value: k, selected: k === L.clock }, v)))) : null,
+          L.on ? el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin:8px 0' },
+            Object.entries(L.clocks || {}).map(([k, v]) => el('figure', {
+                style: 'margin:0;cursor:pointer;text-align:center;width:120px', title: 'Use this clock: ' + v,
+                onclick: () => k !== L.clock && set(true, k) },
+              el('img', { src: '/lockscreen-preview/' + k + '.jpg', alt: v, width: 120, height: 213,
+                style: 'display:block;border-radius:6px;border:3px solid ' + (k === L.clock ? '#4a9eff' : 'transparent') }),
+              el('figcaption', { class: 'note', style: 'margin-top:3px' + (k === L.clock ? ';font-weight:bold' : '') }, v)))) : null,
+          L.on ? el('div', { class: 'note' }, 'Drawn previews; the phone uses its own fonts and your wallpaper.') : null,
+          L.on ? el('div', { class: 'note', style: 'margin-top:8px', title: L.keylock_info || '' },
+            el('label', { style: 'display:flex;align-items:center;gap:6px' },
+              el('input', { type: 'checkbox', checked: !!L.keylock, onchange: e => set(true, null, e.target.checked) }),
+              el('b', {}, 'Ask the code right after locking the keys')),
+            el('div', {}, 'Locking the keys also locks the phone, instead of only after the autolock period. Needs an autolock period set (not Off). Patches autolock.exe.')) : null,
+          L.on && L.wipes ? el('div', { class: 'note', style: 'margin-top:8px', title: L.wipe_info || '' },
+            el('label', { style: 'display:flex;align-items:center;gap:6px' },
+              el('input', { id: 'lock-wipe', type: 'checkbox', checked: L.wipe !== 'off', onchange: e => set(true, null, null, e.target.checked ? 'dry' : 'off') }),
+              el('b', {}, 'Duress PIN, wrong code limit and remote wipe')),
+            el('div', {}, 'Adds three rows to the "Phone and SIM card" page of Settings, under "Remote phone locking". You set them on the phone, ' +
+              'after entering your lock code. Remote wipe reacts to an SMS with your secret text (8 to 20 characters), from any number.'),
+            L.wipe !== 'off' ? el('div', { style: 'margin:6px 0 0 22px', title: L.erase_info || '' },
+              el('label', { style: 'display:flex;align-items:center;gap:6px' },
+                el('input', { id: 'lock-erase', type: 'checkbox', checked: L.wipe === 'real', onchange: e => {
+                  if (e.target.checked && !confirm('Erase for real?\n\n' + (L.erase_info || ''))) { e.target.checked = false; return; }
+                  set(true, null, null, e.target.checked ? 'real' : 'dry'); } }),
+                el('b', {}, 'Erase for real')),
+              el('div', { class: L.wipe === 'real' ? 'warn' : 'note' }, L.wipe === 'real'
+                ? 'ON: a trigger resets the phone at once, like *#7370#. Mass memory (E:) and C: are erased without a question, then the phone starts as new. Not tested on a phone yet: make a full backup first.'
+                : 'Off: dry run. A trigger only shows a "DRY RUN" notice and nothing is erased. Try this first.')) : null) : null,
+          L.error ? el('div', { class: 'warn' }, L.error) : null,
+          L.on && L.auto && L.stale ? el('div', { class: 'note' }, 'The screen\'s source has changed: Build compiles secuistyle.dll first.') : null,
+          L.on && !(L.auto && L.stale) && L.current === false ? el('div', { class: 'warn' },
+            'secuistyle.dll has been rebuilt since it was added: Build picks it up. ',
+            el('button', { onclick: () => set(true) }, 'Update now')) : null,
+          L.on && L.built ? el('div', { class: 'note' },
+            'secuistyle.dll built ' + new Date(L.built.mtime * 1000).toLocaleString() +
+            (L.auto ? ' · compiled automatically when firmware/lockscreen changes' : ' · rebuild it with: make secuistyle')) : null,
+          L.on ? el('div', { class: 'warn' },
+            'Tested in the emulator only. Decrypt the phone before flashing and check the new screen before encrypting again. ' +
+            'If it misbehaves, create E:\\secuistyle.off or flash the core without it.') : null)))];
+  }
+
+  // "Restart" in the power key menu (ROFS1 sysap.exe patch, saved at once)
+  let powerBox = null;
+  if (S.meta.restart_menu) {
+    const R = S.meta.restart_menu, t = R.info || '';
+    powerBox = [
+      el('h2', { style: 'font-family:inherit;margin-top:26px' }, 'Power key menu'),
+      el('div', { class: 'sub' }, 'The menu you get with a short press of the power key. Changes the core image (ROFS1) and is saved at once; press Build afterwards.'),
+      el('table', { class: 'kv', style: 'width:100%' }, el('tr', { title: t },
+        el('td', { style: 'width:28px' }, el('input', { id: 'restart-menu', type: 'checkbox', checked: R.on, disabled: !R.on && !!R.error,
+          onchange: async e => {
+            const input = e.target, v = input.checked;
+            busy(v ? 'Patching sysap.exe in ROFS1…' : 'Putting the stock sysap.exe back…');
+            try { await api('POST', P() + '/restart-menu', { on: v }); await refresh(); toast(v ? '"Restart" added to the power key menu, press Build' : 'Stock power key menu restored'); }
+            catch (err) { input.checked = !v; toast(err.message, true); }
+            finally { busy(false); }
+          } })),
+        el('td', {}, el('label', { for: 'restart-menu' }, el('b', {}, 'Add "Restart" to the power key menu')), tip(t),
+          el('div', { class: 'note' }, 'ROFS1 · core.fpsx. Patches SysAp (sysap.exe): "Restart" appears right under "Switch off". Clear to restore the stock file.'),
+          R.error ? el('div', { class: 'warn' }, R.error) : null,
+          R.on ? el('div', { class: 'note' }, 'Tested on an E7 (111.040.1511): "Restart" shows under "Switch off" and restarts the phone. ' +
+            'To undo, clear this item and rebuild, or flash the original core.') : null)))];
+  }
+
+  return [
+    el('h2', { style: 'font-family:inherit' }, 'Customise this firmware'),
+    c.via ? el('div', { class: 'warn' }, `These apps, scripts and addresses live in ${S.part.toUpperCase()}. Your choices are saved in ${c.via.toUpperCase()} (hide markers and edited copies) so ${S.part.toUpperCase()} stays original and needs no rebuild. That's why ${S.part.toUpperCase()} shows no changes; they appear on the ${c.via.toUpperCase()} tab.`) : null,
+    el('div', { class: 'sub' }, `Everything below is changed through ${(c.via || S.part).toUpperCase()} only: ${c.lower.map(x => x.toUpperCase()).join(' and ')} and the core stay original (unless you choose "Delete for real" below). Hover an item (ⓘ) to see what it is and what changing it does.`),
+    el('h2', { style: 'font-family:inherit;margin-top:18px', title: 'Untick to remove. Hiding frees no space; it removes the item from the menu and stops it running. Tick again to bring it back.' }, 'Apps and add-ons'),
+    ...rows,
+    alBox,
+    el('div', { class: 'actions', style: 'align-items:center;margin-top:14px' }, applyBtn, sum),
+    delBox,
+    menuNote,
+    (c.absent_apps || []).map(([n, t]) => el('div', { class: 'warn' }, el('b', {}, n + ': '), t)),
+    keptBox(c.kept_apps || []),
+    netBox,
+    svcBox,
+    lockBox,
+    powerBox,
+    urlRows.length ? [
+      el('h2', { style: 'font-family:inherit;margin-top:26px', title: 'Every web address in the firmware that is not a stock Nokia or standard one, i.e. set by the CFW author. The stock Nokia values are not available (Nokia\'s servers are gone anyway), so these can be changed but not "restored to stock".' }, 'Web addresses'),
+      el('div', { class: 'sub' }, 'Point them to your own pages, or use Blank / Delete where they are offered: they only appear where nothing breaks (hover a button for what it does). Settings that the phone has already copied to C: only change after a full flash (the zip wipes C:).'),
+      el('table', { class: 'kv', style: 'width:100%' }, ...urlRows),
+      el('div', { class: 'actions' }, saveUrls)] : null,
+    c.builtin && c.builtin.length ? [
+      el('h2', { style: 'font-family:inherit;margin-top:26px' }, `Built into ${c.cfw || 'this firmware'} (not optional)`),
+      el('div', { class: 'sub' }, 'These are the reason the CFW exists or other parts depend on them, so they are shown but not offered for removal.'),
+      el('table', { class: 'kv', style: 'width:100%' }, ...c.builtin.map(([n, t]) => el('tr', { title: t }, el('td', {}, el('b', {}, n), tip(t)), el('td', { class: 'note' }, t))))] : null,
+    el('div', { class: 'note', style: 'margin-top:14px' }, 'Then press Build on the right. ',
+      el('a', { href: '#', onclick: e => { e.preventDefault(); setSimple(false); } }, 'Browse the individual files instead'), '.'),
+  ].flat(Infinity).filter(Boolean);
+}
+
+function keptBox(kept) {
+  if (!kept.length) return el('div', { class: 'note' }, 'Apps the phone needs are not listed.');
+  const box = el('div', { style: 'display:none;margin-top:6px' },
+    el('table', { class: 'kv', style: 'width:100%' }, ...kept.map(([n, why]) => el('tr', {}, el('td', { class: 'mono', style: 'width:30%' }, n), el('td', { class: 'note' }, why)))));
+  return el('div', { class: 'note', style: 'margin-top:8px' },
+    `${kept.length} other apps are kept because removing them would break something, or because what needs them has not been checked. `,
+    chip('Show them', 'Every other app in the firmware, with the reason it is not offered', show => { box.style.display = show ? '' : 'none'; }), box);
+}
+
+// ---------------------------------------------------------------- side pane: changes + build
+// ------------------------------------------------------------------ import apps from another firmware
+const IP = () => CP().replace(/\/components$/, '/import');
+const RISK_TXT = { low: 'Low risk', medium: 'Medium', high: 'High risk', blocked: "Won't work" };
+const RISK_TIP = {
+  low: 'Adds only new files; every library it needs is already on the phone in a compatible version.',
+  medium: 'Should work, but something needs attention (system capabilities, plugins, libraries that cannot be checked). Read the reasons.',
+  high: 'Can break other things or the boot: kernel drivers, starting at boot, replacing system files, likely version mismatch.',
+  blocked: 'Cannot work in this firmware: a library it needs is missing or too old, or its app ID is already taken. Not offered.' };
+function riskBadge(l) { return el('span', { class: 'risk risk-' + l, title: RISK_TIP[l] }, RISK_TXT[l]); }
+async function loadImport(from) {
+  const I = S.imp = { from, data: null, sel: new Set(), filter: S.imp && S.imp.filter || 'all', open: new Set(), dry: null, proj: S.proj,
+    paths: store('rofs.importPaths.' + S.proj) || '' };
+  renderDetail();
+  try {
+    if (from) busy('Analysing every app in ' + from + ' (dependencies, versions, sizes)…');
+    I.data = await api('GET', IP() + (from ? '?from=' + encodeURIComponent(from) : ''));
+  } catch (e) { toast(e.message, true); I.data = { error: e.message }; }
+  busy(false);
+  if (S.imp === I) { renderDetail(); if (from && I.paths.trim() && I.data && I.data.items) analyseCustom(); }
+}
+let dryTimer = null;
+function scheduleDry() {
+  const I = S.imp; clearTimeout(dryTimer);
+  if (!I.sel.size) { I.dry = null; return renderDetail(); }
+  I.dry = 'busy'; renderDetail();
+  dryTimer = setTimeout(async () => {
+    try { const r = await api('POST', IP(), { from: I.from, add: [...I.sel], paths: (I.paths || '').split('\n'), dry: true }); if (S.imp === I) { I.dry = r; renderDetail(); } }
+    catch (e) { if (S.imp === I) { I.dry = { error: e.message }; renderDetail(); } }
+  }, 350);
+}
+function spaceMeter(sp, dry) {
+  const max = Math.max(sp.capacity, dry && dry.space ? dry.space.size : 0);
+  const cur = sp.size, after = dry && dry.space ? dry.space.size : cur;
+  const over = after > sp.capacity;
+  const st = !dry || !dry.space ? '' : dry.space.status === 'fits' ? `fits: ${fmt(after)} of ${fmt(sp.capacity)}`
+    : dry.space.status === 'grow' ? `needs ${dry.space.blocks_needed} more 256 KB block(s) (grow option, untested on a phone)`
+    : `too big: ${fmt(after)}, ROFS3 holds ${fmt(sp.grow_max)}`;
+  return [el('div', { class: 'imeter' + (over ? ' over' : ''), title: `Now ${fmt(cur)} · after import ${fmt(after)} · room ${fmt(sp.capacity)}` },
+      el('div', { class: 'cur', style: `width:${cur / max * 100}%` }),
+      el('div', { class: 'add', style: `left:${cur / max * 100}%;width:${Math.max(0, after - cur) / max * 100}%` })),
+    el('div', { class: 'note' }, `${S.imp.data.target.toUpperCase()} image now ${fmt(cur)} of ${fmt(sp.capacity)}` +
+      (dry === 'busy' ? ' · measuring…' : dry && dry.error ? ' · ' + dry.error : dry && dry.space ? ` · with your selection (${dry.files} files): ` : ''),
+      dry && dry.space ? el('b', { class: dry.space.status === 'fits' ? 'ok' : 'bad' }, st) : null)];
+}
+function importFiles(it) {
+  const tag = { new: ['NEW', 'st-add', 'Copied into ROFS3.'], same: ['HAVE', 'st-same', 'Already on the phone with identical contents; not copied.'],
+    replace: ['REPL', 'st-repl', 'The phone has a different file at this path; the imported copy in ROFS3 would override it.'] };
+  return el('div', { class: 'plist' }, it.files.map(f => {
+    const cut = f.path.lastIndexOf('/') + 1, [t, c, tip] = tag[f.kind];
+    return el('div', { class: 'prow' },
+      el('span', { class: 'st ' + c, title: tip }, t),
+      el('span', { class: 'ppath', title: 'From ' + f.from + ' in ' + f.src_layer.toUpperCase() + ' of ' + S.imp.data.src_label },
+        el('span', { class: 'dir' }, f.path.slice(0, cut)), el('span', { class: 'base' }, f.path.slice(cut))),
+      el('span', { class: 'layer' }, fmt(f.size)),
+      el('div', { class: 'preason' }, f.reason + (f.note ? ' · ' + f.note : '')));
+  }));
+}
+function importDeps(it) {
+  const by = {};
+  it.deps.forEach(d => { const k = d.file; (by[k] = by[k] || { ...d, users: new Set() }).users.add(d.by); if (!d.ok) by[k].ok = false; });
+  const list = Object.values(by).sort((a, b) => a.ok - b.ok || a.file.localeCompare(b.file));
+  if (!list.length) return null;
+  return [el('div', { class: 'note', style: 'margin-top:6px' }, `Uses ${list.length} libraries ${S.imp.data.tgt_label} already has (version and exported functions checked where the library is in a ROFS):`),
+    el('div', { class: 'plist', style: 'max-height:180px' }, list.map(d => el('div', { class: 'prow' },
+      el('span', { class: 'st ' + (d.ok ? 'st-add' : 'st-repl'), title: d.ok ? 'Compatible' : d.note }, d.ok ? 'OK' : 'BAD'),
+      el('span', { class: 'ppath' }, d.file, el('span', { class: 'dir' }, '  ← ' + [...d.users].join(', '))),
+      el('span', { class: 'layer' + (d.where === 'core' ? ' core' : ''), title: d.where === 'core' ? 'In the core image: present, but its version cannot be read here.' : '' }, d.where ? (d.where === 'core' ? 'core' : d.where.toUpperCase()) : 'missing'),
+      d.note ? el('div', { class: 'preason' }, d.note) : null)))];
+}
+function importRow(it, I) {
+  const blocked = it.level === 'blocked';
+  const cb = el('input', { type: 'checkbox', disabled: blocked, title: blocked ? 'Cannot be imported: ' + it.risks[0].text : 'Import ' + it.name });
+  cb.checked = I.sel.has(it.key);
+  cb.onchange = () => { cb.checked ? I.sel.add(it.key) : I.sel.delete(it.key); scheduleDry(); };
+  const det = el('div', { class: 'idetail', style: I.open.has(it.key) ? '' : 'display:none' });
+  const fill = () => { if (!det.firstChild) det.append(el('ul', { class: 'rlist' }, it.risks.map(r => el('li', {}, riskBadge(r.level), el('span', {}, r.text)))), importFiles(it), ...(importDeps(it) || [])); };
+  if (I.open.has(it.key)) fill();
+  const ch = chip(`${it.count} file${it.count === 1 ? '' : 's'} · ${fmt(it.size)}`, 'Show why it is rated like this, every file it brings and the libraries it relies on', open => {
+    open ? I.open.add(it.key) : I.open.delete(it.key); if (open) fill(); det.style.display = open ? '' : 'none'; });
+  if (I.open.has(it.key)) { ch.classList.add('open'); ch.setAttribute('aria-expanded', 'true'); }
+  return [el('div', { class: 'irow' + (blocked ? ' blocked' : ''), title: it.risks.map(r => '• ' + r.text).join('\n') },
+    cb, el('div', {}, el('b', {}, it.name), it.uid3 ? el('span', { class: 'note' }, '  ' + it.uid3) : null,
+      el('div', { class: 'note' }, it.risks[0] ? it.risks[0].text : '')),
+    riskBadge(it.level), ch), det];
+}
+async function analyseCustom() {
+  const I = S.imp, txt = (I.paths || '').trim();
+  store('rofs.importPaths.' + S.proj, I.paths || '');
+  I.data.items = I.data.items.filter(x => x.kind !== 'custom');
+  [...I.sel].filter(k => k.includes(':custom:')).forEach(k => I.sel.delete(k));
+  if (!txt) return renderDetail();
+  busy('Following everything those files need…');
+  try {
+    const r = await api('GET', IP() + '?from=' + encodeURIComponent(I.from) + '&only=custom&paths=' + encodeURIComponent(txt));
+    const it = (r.items || []).find(x => x.kind === 'custom');
+    if (it) { I.data.items.push(it); I.open.add(it.key); if (it.level !== 'blocked') I.sel.add(it.key); }
+  } catch (e) { toast(e.message, true); }
+  busy(false); scheduleDry();
+}
+function importView() {
+  const I = S.imp && S.imp.proj === S.proj ? S.imp : null;
+  if (!I) { loadImport(store('rofs.importFrom.' + S.proj) || ''); return [el('div', { class: 'note' }, 'Loading…')]; }
+  const d = I.data;
+  const head = [el('h2', { style: 'font-family:inherit' }, 'Import from another firmware'),
+    el('div', { class: 'sub' }, 'Copy apps and features from another project (for example a different CFW) into this one. Each item comes with everything it needs: program, menu entry, resources, private files, the libraries this firmware is missing (followed through every import table), files the program opens by name, plugins and boot entries. Libraries this firmware already has are checked for version and exported functions. Everything goes into ROFS3 only and can be removed again at the bottom of this page.')];
+  if (!d) return [...head, el('div', { class: 'note' }, 'Loading…')];
+  if (d.error) return [...head, el('div', { class: 'bad' }, d.error)];
+  const sel = el('select', { title: 'The firmware project to take things from. Load its zip as a project first (New project).' },
+    el('option', { value: '' }, '— choose a project —'), ...d.sources.map(s => el('option', { value: s.name }, s.name)));
+  sel.value = I.from || '';
+  sel.onchange = () => { store('rofs.importFrom.' + S.proj, sel.value); loadImport(sel.value); };
+  const out = [...head, el('div', { class: 'actions', style: 'align-items:center' }, el('b', {}, 'Take from '), sel,
+    d.src_label ? el('span', { class: 'note' }, `${d.src_label} → ${d.tgt_label}`) : null)];
+  if (!d.sources.length) out.push(el('div', { class: 'warn' }, 'There is no other project yet. Use "New project…" at the top to load the other firmware\'s zip, then come back here.'));
+  out.push(...spaceMeter(d.space, I.dry));
+  if (d.items) {
+    const counts = {}; d.items.forEach(i => counts[i.level] = (counts[i.level] || 0) + 1);
+    out.push(el('div', { class: 'ifilter' }, ['all', 'low', 'medium', 'high', 'blocked'].map(f => el('button', {
+      class: I.filter === f ? 'on' : '', title: f === 'all' ? 'Show everything' : RISK_TIP[f],
+      onclick: () => { I.filter = f; renderDetail(); } }, f === 'all' ? `All (${d.items.length})` : `${RISK_TXT[f]} (${counts[f] || 0})`))));
+    const shown = d.items.filter(i => I.filter === 'all' || i.level === I.filter || i.kind === 'custom');
+    const sec = (kind, title, tipText, empty) => {
+      const its = shown.filter(i => i.kind === kind);
+      return [el('h3', { style: 'margin:16px 0 4px', title: tipText }, title, tip(tipText)),
+        its.length ? el('div', {}, its.map(it => importRow(it, I)).flat()) : el('div', { class: 'note' }, empty)];
+    };
+    out.push(...sec('feature', 'Features', 'Named bundles found in the other firmware: RomPatcher+, modern HTTPS, scripts, bookmarks, feeds, installers, icon sets. Shown only when the other firmware has them and this one doesn\'t have identical copies.', 'No features this firmware lacks' + (I.filter !== 'all' ? ' in this filter.' : '.')));
+    out.push(...sec('app', 'Apps', 'Every app with a menu icon that the other firmware has and this one lacks.', 'No apps this firmware lacks' + (I.filter !== 'all' ? ' in this filter.' : '.')));
+    const ta = el('textarea', { rows: 3, class: 'mono', style: 'width:100%;font-size:12.5px', placeholder: '/sys/bin/ScreenGrabber.exe\n/data/Patches/\nz:\\resource\\apps\\foo.mif',
+      title: 'One path per line, as shown in the other project\'s file browser. A folder (ending in /) is taken whole. Z:\\ paths are fine too.' });
+    ta.value = I.paths || '';
+    ta.oninput = () => { I.paths = ta.value; };
+    out.push(el('h3', { style: 'margin:16px 0 4px' }, 'Pick files or folders', tip('Anything else: type paths from the other firmware (or use "Copy to another firmware…" on a file or folder there). Programs in it are followed exactly like an app\'s.')),
+      ta, el('div', { class: 'actions' }, el('button', { title: 'Work out everything these files need, the risk and the size.', onclick: analyseCustom }, 'Analyse'),
+        el('span', { class: 'note' }, 'Tip: open the other project, select a file or folder, and press "Copy to another firmware…".')),
+      ...shown.filter(i => i.kind === 'custom').map(it => importRow(it, I)).flat());
+    const go = el('button', { class: 'primary', disabled: !I.sel.size || (I.dry && I.dry.space && I.dry.space.status === 'too_big'),
+      title: 'Copy the selected items and everything they need into ROFS3. Then press Build.' }, I.sel.size ? `Import ${I.sel.size} item(s)` : 'Import');
+    go.onclick = async () => {
+      const risky = d.items.filter(i => I.sel.has(i.key) && i.level === 'high');
+      if (risky.length && !confirm(`High risk: ${risky.map(i => i.name).join(', ')}.\n\n${risky.map(i => i.risks[0].text).join('\n')}\n\nImport anyway?`)) return;
+      busy('Importing…');
+      try {
+        const r = await api('POST', IP(), { from: I.from, add: [...I.sel], paths: (I.paths || '').split('\n') });
+        toast(r.msg); store('rofs.importPaths.' + S.proj, ''); await refresh(); await loadComponents(); loadImport(I.from);
+      } catch (e) { toast(e.message, true); busy(false); }
+    };
+    out.push(el('div', { class: 'actions', style: 'align-items:center;margin-top:12px' }, go,
+      el('span', { class: 'note' }, 'Only new files are added unless an item lists REPL. Then press Build on the right.')));
+  }
+  if (d.imported.length) {
+    out.push(el('h2', { style: 'font-family:inherit;margin-top:24px' }, 'Imported into this firmware'),
+      el('div', {}, d.imported.map(r => el('div', { class: 'irow', style: 'grid-template-columns:1fr auto auto auto' },
+        el('div', {}, el('b', {}, r.name), el('div', { class: 'note' }, `${r.kind === 'feature' ? 'feature' : r.kind === 'custom' ? 'files' : 'app'} from ${r.from} · ${r.files} files · ${fmt(r.size)}`)),
+        riskBadge(r.level), el('span'),
+        el('button', { class: 'danger', title: 'Delete the files this import added (shared files stay while another import uses them).',
+          onclick: async () => { busy('Removing…'); try { const x = await api('POST', IP(), { remove: [r.key] }); toast(x.msg); await refresh(); await loadComponents(); loadImport(I.from); } catch (e) { toast(e.message, true); busy(false); } } }, 'Remove')))));
+  }
+  out.push(el('div', { class: 'note', style: 'margin-top:14px' }, 'Ratings come from the files themselves, not from testing on a phone. Low risk means nothing on the phone depends on the new files, so the worst case is that the item itself does not work. Try one at a time and keep the original zip to flash back.'));
+  return out;
+}
+// "Copy to another firmware…": open the target project's import page with this project and these paths filled in
+async function sendTo(paths) {
+  const list = (await api('GET', '/api/projects')).filter(p => p.name !== S.proj);
+  if (!list.length) return toast('Load the other firmware as a project first (New project…).', true);
+  const dlg = el('dialog', {});
+  const pick = el('select', {}, ...list.map(p => el('option', { value: p.name }, `${p.name} · ${p.source_name}`)));
+  const go = el('button', { class: 'primary' }, 'Open its import page');
+  dlg.append(el('h3', { style: 'margin-top:0' }, 'Copy to another firmware'),
+    el('p', { class: 'note' }, paths.length ? 'These will be analysed in the other project\'s import page (everything they need, risk, size):' : 'Opens the other project\'s import page with this firmware as the source.'),
+    paths.length ? el('pre', { class: 'hex' }, paths.join('\n')) : null,
+    el('p', {}, el('label', {}, 'Into ', pick)),
+    el('div', { class: 'actions', style: 'justify-content:flex-end' }, el('button', { onclick: () => dlg.close() }, 'Cancel'), go));
+  document.body.append(dlg); dlg.addEventListener('close', () => dlg.remove()); dlg.showModal();
+  go.onclick = async () => {
+    const t = pick.value, meta = await api('GET', '/api/projects/' + encodeURIComponent(t));
+    const top = meta.parts.filter(p => /^rofs\d$/.test(p.id)).sort((a, b) => b.id.localeCompare(a.id))[0];
+    if (!top) return toast('That project has no ROFS partitions.', true);
+    store('rofs.importFrom.' + t, S.proj); store('rofs.importPaths.' + t, paths.join('\n'));
+    store('rofs.part.' + t, top.id); store('rofs.simple.' + t + '.' + top.id, 'import');
+    dlg.close(); S.imp = null; S.proj = t; $('projSel').value = t; await openProject();
+  };
+}
+
+function renderSide() {
+  const d = S.data, pi = d.part, st = d.stats, M = S.meta;
+  const side = [];
+  if (pi.warning) side.push(el('div', { class: 'card warn' }, pi.warning));
+  if (S.comp && S.comp.mode === 'languages') side.push(el('div', { class: 'card' }, el('h3', {}, 'Language pack'),
+    el('div', { class: 'note' }, 'Installed: ' + (S.comp.languages.filter(l => l.enabled).map(l => l.name).join(', ') || 'none')),
+    el('div', { class: 'actions' }, el('button', { title: 'Open the language checklist.', onclick: () => setSimple(true) }, 'Choose languages…'))));
+  if (S.comp && S.comp.mode === 'apps') side.push(el('div', { class: 'card' }, el('h3', {}, 'Customise'),
+    el('div', { class: 'note' }, `${S.comp.apps.filter(a => a.removed).length} of ${S.comp.apps.length} optional items removed` + ((S.comp.urls || []).some(u => u.mode !== 'keep') ? ', web addresses changed.' : '.')),
+    el('div', { class: 'actions' }, el('button', { title: 'Open the checklist of apps, add-ons and web addresses.', onclick: () => setSimple(true) }, 'Open checklist…'))));
+  if (S.comp && S.comp.mode === 'apps') side.push(el('div', { class: 'card' }, el('h3', {}, 'Move apps & features between firmwares'),
+    el('div', { class: 'note' }, 'Bring apps or features from another project into this one, or send this firmware\'s to another project. Every item is checked for what it needs, risk and size.'),
+    el('div', { class: 'actions' },
+      el('button', { title: 'Open the import page: pick another project and tick what to take from it.', onclick: () => setSimple('import') }, '⇩ Import into this…'),
+      el('button', { title: 'Choose another project; its import page opens with this firmware as the source.', onclick: () => sendTo([]) }, 'Copy from this to…'))));
+
+  const ch = d.changes;
+  side.push(el('div', { class: 'card' },
+    el('h3', {}, `${S.part.toUpperCase()} changes (${ch.length})`),
+    ch.length ? ch.map(c => el('div', { class: 'chg', onclick: () => S.index[c.path] && select(S.index[c.path].type, c.path) },
+      el('span', { class: 'st st-' + c.kind }, STL[c.kind]), el('span', { style: 'flex:1' }, c.path),
+      el('button', { class: 'restore', title: RESTORE_TIP[c.kind], 'aria-label': 'Restore original: ' + c.path,
+        onclick: e => { e.stopPropagation(); restoreOrig(c.path, c.kind); } }, '↺'))) : el('div', { class: 'note' }, 'No changes in this partition.'),
+    el('div', { class: 'note', style: 'margin-top:6px' }, `${st.files} files, ${st.hidden} hidden entries, ${st.dirs} folders · data ${fmt(st.data_bytes)} of ${fmt(pi.capacity)} in ${pi.blocks} block(s)`),
+    el('div', { class: 'meter' + (st.data_bytes > pi.capacity ? ' over' : '') }, el('div', { style: `width:${Math.min(100, st.data_bytes / pi.capacity * 100)}%` })),
+    ch.length ? el('div', { class: 'actions' }, el('button', { class: 'danger', title: 'Undo every change in this partition and go back to the original files.', onclick: async () => {
+      if (!confirm(`Throw away all ${S.part.toUpperCase()} changes?`)) return;
+      try { await api('POST', PP() + '/reset'); toast('Reset'); await refresh(); } catch (e) { toast(e.message, true); } } }, 'Reset this partition')) : null));
+
+  // build card (whole project)
+  const K = M.preinstall, kp = K ? K.parts : [];
+  const total = Object.values(M.change_counts).reduce((a, b) => a + b, 0) + kp.length, son = K ? K.swaps.filter(s => s.on) : [];
+  const growInputs = {};
+  const out = el('div');
+  side.push(el('div', { class: 'card' },
+    el('h3', {}, M.kind === 'zip' ? 'Build flashable zip' : 'Build flashable .fpsx'),
+    typeof M.e7_hid_disabled === 'boolean' ? el('div', { class: 'note', style: 'margin:10px 0' },
+      'Bluetooth HID service: ' + (M.e7_hid_disabled ? 'stopped (ROFS1 trial)' : 'firmware') +
+      (typeof M.e7_mms_push_blocked === 'boolean' ? ' · MMS notifications: ' + (M.e7_mms_push_blocked ? 'blocked (ROFS1)' : 'firmware') : '') +
+      ' · change these under "Messaging and Bluetooth" in the checklist.') : null,
+    M.lockscreen && M.lockscreen.on ? el('div', { class: 'note', style: 'margin:10px 0' },
+      'Lock-code screen: restyled (clock: ' + ((M.lockscreen.clocks || {})[M.lockscreen.clock] || M.lockscreen.clock) + ')' +
+      (M.lockscreen.keylock ? ' · code asked right after locking the keys' : '') +
+      (M.lockscreen.wipe === 'dry' ? ' · duress PIN, wrong code limit, remote wipe (dry run)' : M.lockscreen.wipe === 'real' ? ' · duress PIN, wrong code limit, remote wipe: ERASES FOR REAL' : '') +
+      ' · change it under "Lock screen" in the checklist.') : null,
+    M.restart_menu && M.restart_menu.on ? el('div', { class: 'note', style: 'margin:10px 0' },
+      'Power key menu: "Restart" added · change it under "Power key menu" in the checklist.') : null,
+    son.length ? el('div', { class: 'note', style: 'margin:10px 0' },
+      'Newer system files: ' + son.map(s => s.label).join(', ') + ' · change them under "📦 Packages".') : null,
+    K && K.items.length ? el('div', { class: 'note', style: 'margin:10px 0' },
+      'Preinstalled packages: ' + K.items.map(i => i.name).join(', ') + ' · change them under "📦 Packages".') : null,
+    M.parts.map(p => el('div', { class: 'partline' }, el('span', {}, el('b', {}, p.id.toUpperCase()), ' ', el('span', { class: 'note mono' }, short(p.fpsx))),
+      el('span', { class: M.change_counts[p.id] || kp.includes(p.id) ? 'st-mod' : 'note' }, M.change_counts[p.id] ? `${M.change_counts[p.id]} change(s)${kp.includes(p.id) ? ' + Packages tab' : ''} → rebuild` : kp.includes(p.id) ? 'Packages tab → rebuild' : 'unchanged → copied'))),
+    el('div', { class: 'note', style: 'margin-top:4px' }, 'Changes are counted against the original firmware, so they stay listed after a build.'),
+    M.kind === 'zip' ? el('div', { class: 'note', style: 'margin-top:6px' },
+      `Output: same layout as ${M.source_name}` + (M.vpl ? `, CRCs in ${short(M.vpl)} updated.` : '. (no .vpl in this zip)')) : null,
+    el('details', {}, el('summary', { class: 'note' }, 'Partition bigger than its data blocks?'),
+      el('p', { class: 'note' }, 'Adds 256 KB data blocks after the last one, up to (not including) this flash address. ROFS3 in the E7 firmware spans 0x0bc00000–0x0bc7ffff, so 0x0bc80000 is its limit. Untested on a phone.'),
+      M.parts.map(p => { const i = el('input', { type: 'text', placeholder: p.id === 'rofs3' ? '0x0bc80000' : 'limit', style: 'width:130px' }); i.value = (store('rofs.grow.' + S.proj) || {})[p.id] || ''; growInputs[p.id] = i; return el('div', { class: 'note' }, p.id.toUpperCase() + ' grow to ', i); })),
+    M.version_text ? el('div', { style: 'margin-top:10px' }, el('label', { for: 'fwname' }, 'Firmware name'),
+      el('input', { id: 'fwname', type: 'text', maxlength: 40, style: 'width:100%;margin:4px 0 8px', value: M.version_title || (/reborn/i.test(M.version_text) ? 'Obsidian E7 (based on Reborn)' : M.version_text.split('\\n')[0].trim()) }),
+      el('label', {}, el('input', { type: 'checkbox', id: 'stamp', checked: store('rofs.stamp') !== false, onchange: e => store('rofs.stamp', e.target.checked) }),
+      ' Use the build date as the firmware version'),
+      el('div', { class: 'note' }, 'The phone shows the name and the build\'s date and time under *#0000# and About, instead of "' + M.version_text.replace('\\n', '').trim() + '". Flash ROFS3 to see it.')) : null,
+    el('div', { class: 'actions' }, el('button', { class: 'primary', title: 'Rebuild the changed partitions, fix the checksums in the .vpl and produce the flashable file. Unchanged partitions are copied as they are.', onclick: async () => {
+      const grow = {}; for (const [k, i] of Object.entries(growInputs)) if (i.value.trim()) grow[k] = i.value.trim();
+      store('rofs.grow.' + S.proj, grow);
+      busy((M.lockscreen && M.lockscreen.on && M.lockscreen.auto && M.lockscreen.stale ? 'Compiling secuistyle.dll, then repacking… ' : '') +
+           (total ? 'Repacking changed partitions, writing the zip, verifying… (core files take a while)' : 'Packaging…'));
+      try { const r = await api('POST', P() + '/build', { grow, stamp: $('stamp') && $('stamp').checked ? now() : null, title: $('fwname') ? $('fwname').value.trim() : null }); S.meta.last_build = r; renderBuild(out, r); toast(r.ok ? 'Build OK' : 'Build finished with failed checks', !r.ok);
+            if (r.lockscreen && r.lockscreen.compiled) await refresh(); }
+      catch (e) { toast(e.message, true); }
+      busy(false);
+    } }, total ? 'Build' : 'Build (no changes yet)')),
+    out));
+  if (M.last_build) {
+    if ((typeof M.e7_hid_disabled === 'boolean' && M.last_build.e7_hid_disabled !== M.e7_hid_disabled) ||
+        (typeof M.e7_mms_push_blocked === 'boolean' && (M.last_build.e7_mms_push_blocked || false) !== M.e7_mms_push_blocked))
+      out.append(el('div', { class: 'note' }, 'Rebuild to verify the current Bluetooth HID / MMS selection before downloading.'));
+    else if (M.lockscreen && (!M.last_build.lockscreen || M.last_build.lockscreen.on !== M.lockscreen.on ||
+             (M.lockscreen.on && (M.lockscreen.current === false || M.last_build.lockscreen.clock !== M.lockscreen.clock ||
+              !!M.last_build.lockscreen.keylock !== !!M.lockscreen.keylock ||
+              (M.last_build.lockscreen.wipe || 'off') !== (M.lockscreen.wipe || 'off') ||
+              (M.last_build.lockscreen.built || {}).mtime !== (M.lockscreen.built || {}).mtime))))
+      out.append(el('div', { class: 'note' }, 'Rebuild: the lock screen selection has changed since the last build.'));
+    else if (M.restart_menu && (M.last_build.restart_menu || false) !== M.restart_menu.on)
+      out.append(el('div', { class: 'note' }, 'Rebuild: the power key menu selection has changed since the last build.'));
+    else if ((M.last_build.popups_off || []).join() !== (M.popups_off || []).join())
+      out.append(el('div', { class: 'note' }, 'Rebuild: the hidden pop-ups have changed since the last build.'));
+    else if (((M.last_build.preinstall || {}).swaps || []).join() !== son.map(s => s.id).join())
+      out.append(el('div', { class: 'note' }, 'Rebuild: the newer system files have changed since the last build.'));
+    else if (JSON.stringify((M.last_build.preinstall || { sig: [] }).sig) !== JSON.stringify((K ? K.items : []).map(i => [i.id, i.drive, i.where])))
+      out.append(el('div', { class: 'note' }, 'Rebuild: the preinstalled packages have changed since the last build.'));
+    else renderBuild(out, M.last_build);
+  }
+  if (M.kind === 'zip' && (M.vpl_missing || []).length) side.push(el('div', { class: 'card' },
+    el('h3', {}, 'Files the .vpl lists but this zip lacks'),
+    el('div', { class: 'note' }, `${M.vpl_missing.length} file(s), e.g. ${M.vpl_missing.slice(0, 3).join(', ')}. CFW zips usually expect you to copy their contents over the stock product folder for your product code, which provides these.`)));
+  if ((M.vpl_mismatch_in_source || []).length) side.push(el('div', { class: 'card warn' },
+    `Already in the source zip, these files don't match their .vpl CRC: ${M.vpl_mismatch_in_source.join(', ')}. The build fixes the CRCs only for partitions it rebuilds.`));
+  $('side').replaceChildren(...side);
+}
+function afterFlash(a) {
+  if (!a) return null;
+  const all = ['MCU', 'PPM1', 'PPM2', 'CNT1'];
+  const off = all.filter(x => !a.slots.includes(x));
+  const steps = [
+    ['Check the md5 of the files you downloaded against the list above.'],
+    ['In BEST, choose the folder that contains the product folder. Tick only ', el('b', {}, a.slots.join(' + ') || '(nothing rebuilt)'),
+      off.length ? ', untick ' + off.join(', ') + (off.includes('CNT1') ? ' (CNT1 wipes C:, your data and apps)' : '') : '', '.'],
+    ['Flash, then choose ', el('b', {}, 'Set Normal'), ', or the phone stays in Local mode.'],
+  ];
+  if (a.applist) steps.push(['Let the phone boot fully, then ', el('b', {}, 'restart it once more'), `. On the first boot the boot script deletes the saved app list (marker ${a.applist}), and the phone rebuilds it on the next one. It runs once per marker: to run it again after a later flash, use "Run once more after the next flash" in the checklist and build again.`]);
+  if (a.menu || a.widgets) steps.push(['Dial ', el('b', {}, '*#7780#'), ' (restore factory settings, code 12345) so the phone reads the new ' + [a.menu && 'menu layout', a.widgets && 'widget list'].filter(Boolean).join(' and ') + '. It resets settings and the menu order but keeps contacts, messages, files and installed apps.']);
+  return el('div', { class: 'card', style: 'margin:10px 0 0' }, el('b', {}, 'After downloading: flash and finish on the phone'),
+    el('ol', { style: 'margin:6px 0 0 18px;padding:0' }, ...steps.map(x => el('li', { style: 'margin:3px 0' }, ...x))),
+    el('div', { class: 'note' }, 'These steps follow from the last build and the current checklist (marker and menu state); build again after changing the checklist.'));
+}
+
+function renderOutputs(box, r) {
+  api('GET', P() + '/outputs').then(({ files, after }) => {
+    if (!files.length) return;
+    const tick = new Set(files.map(f => f.name));
+    const dlSel = el('button', {}, '');
+    const upd = () => { dlSel.disabled = !tick.size || !r.ok; dlSel.textContent = `Download ticked (${tick.size}) as .zip` + (files[0].folder ? `, in ${files[0].folder}/` : ''); };
+    dlSel.onclick = () => { location.href = P() + '/download?files=' + encodeURIComponent([...tick].join(',')); };
+    upd();
+    box.replaceChildren(
+      el('div', { style: 'margin-top:8px' }, el('b', {}, 'Individual files'), el('span', { class: 'note' }, ` from the build at ${r.time}`)),
+      el('table', { class: 'kv outs' }, el('tbody', {}, ...files.map(f => {
+        const cb = el('input', { type: 'checkbox', 'aria-label': 'Include ' + f.name }); cb.checked = true;
+        cb.onchange = () => { cb.checked ? tick.add(f.name) : tick.delete(f.name); upd(); };
+        return el('tr', {},
+          el('td', {}, cb),
+          el('td', {}, el('div', { class: 'mono' }, f.name),
+            el('div', { class: 'note mono' }, `${fmt(f.size)} · md5 ${f.md5} · crc ${f.crc}`),
+            el('div', { class: 'note' }, f.kind === 'vpl' ? 'File list with the CRC of every file. Must come from the same build as the .fpsx next to it.' : 'Rebuilt partition. Its CRC (' + f.crc + ') is the one written in the .vpl above.')),
+          el('td', {}, el('a', { href: P() + '/download?file=' + encodeURIComponent(f.name), download: f.name }, el('button', { disabled: !r.ok }, 'Download'))));
+      }))),
+      el('div', { class: 'actions' }, dlSel),
+      el('div', { class: 'note' }, `Put these files in the same ${files[0].folder || 'product'} folder as the other firmware files, replacing the old ones with the same names. ` +
+        'If your browser saves a file as "name(1).fpsx", the flasher will not use it: delete the old copies first, then check the md5 (Linux: md5sum, Windows: certutil -hashfile <file> MD5).'),
+      afterFlash(after));
+  }).catch(e => toast(e.message, true));
+}
+function renderBuild(box, r) {
+  const items = [el('div', { class: 'note' }, `Built ${r.time} in ${r.seconds}s`)];
+  if (typeof r.e7_hid_disabled === 'boolean')
+    items.push(el('div', { class: 'note' }, 'ROFS1 Bluetooth HID · ' + (r.e7_hid_disabled ? 'registration removed (trial)' : 'original registration')));
+  if (typeof r.e7_mms_feature_off === 'boolean')
+    items.push(el('div', { class: 'note' }, 'ROFS1 MMS feature · ' + (r.e7_mms_feature_off ? 'off (features.dat edited in place)' : 'firmware')));
+  if (typeof r.e7_mms_push_blocked === 'boolean')
+    items.push(el('div', { class: 'note' }, 'ROFS1 MMS push handler · ' + (r.e7_mms_push_blocked ? 'removed (MMS notifications ignored)' : 'original registration')));
+  if (r.lockscreen)
+    items.push(el('div', { class: 'note' }, 'ROFS1 lock screen · ' + (r.lockscreen.on ? 'restyled (secuistyle.dll' + (r.lockscreen.compiled ? ', compiled for this build' : '') + ', clock: ' + (r.lockscreen.clock || 'sans') + ')' : 'stock')));
+  if (typeof r.restart_menu === 'boolean')
+    items.push(el('div', { class: 'note' }, 'ROFS1 power key menu · ' + (r.restart_menu ? '"Restart" added (patched sysap.exe)' : 'stock')));
+  if ((r.popups_off || []).length)
+    items.push(el('div', { class: 'note' }, 'ROFS1 pop-ups hidden · ' + r.popups_off.length + ' (patched system files)'));
+  if (r.version) items.push(el('div', { class: 'note' }, 'Firmware version · ' + r.version));
+  if (r.preinstall && (r.preinstall.swap_names || []).length)
+    items.push(el('div', { class: 'note' }, 'ROFS1 newer system files · ' + r.preinstall.swap_names.join(', ')));
+  if (r.preinstall && r.preinstall.items.length)
+    items.push(el('div', { class: 'note' }, 'Preinstalled packages · ' + r.preinstall.items.map(i => `${i.name} (${i.place === 'mass' ? 'from mass memory' : i.place.toUpperCase()} → ${i.drive.toUpperCase()}:)`).join(', ')));
+  for (const p of r.parts) {
+    if (!p.rebuilt) continue;
+    items.push(el('div', { style: 'margin-top:6px' }, el('b', {}, p.id.toUpperCase()), el('span', { class: 'note' }, ` ${fmt(p.image_size)} of ${fmt(p.capacity)} · ${p.fpsx}`)));
+    items.push(p.checks.map(c => el('div', { class: 'check' }, el('span', { class: c.ok ? 'ok' : 'bad' }, c.ok ? '✓' : '✗'), c.name)));
+  }
+  if (r.vpl && r.vpl.patched.length) items.push(el('div', { style: 'margin-top:6px' }, el('b', {}, '.vpl'),
+    r.vpl.patched.map(x => el('div', { class: 'note mono' }, `${x.file}: ${x.old} → ${x.new}`))));
+  if (r.vpl && (r.vpl.not_listed || []).length) items.push(el('div', { class: 'warn' }, 'Not listed in the .vpl (CRC not updated): ' + r.vpl.not_listed.join(', ')));
+  if (r.checks.length) items.push(el('div', { style: 'margin-top:6px' }, el('b', {}, 'Output')), r.checks.map(c => el('div', { class: 'check' }, el('span', { class: c.ok ? 'ok' : 'bad' }, c.ok ? '✓' : '✗'), c.name)));
+  items.push(el('table', { class: 'kv' }, el('tbody', {},
+    [['File', r.output.name], ['Size', fmt(r.output.size)], ['md5', r.output.md5]].map(([k, v]) => el('tr', {}, el('td', {}, k), el('td', { class: 'mono' }, v))))));
+  items.push(el('div', { class: 'actions' },
+    el('a', { href: P() + '/download' }, el('button', { class: 'primary', disabled: !r.ok }, 'Download ' + r.output.name))));
+  if (!r.output.unchanged) { const fbox = el('div'); items.push(fbox); renderOutputs(fbox, r); }
+  if (r.output.unchanged) items.push(el('div', { class: 'note' }, 'Nothing changed: the output is a repackaged copy of the original.'));
+  else items.push(el('div', { class: 'warn' }, el('b', {}, 'Before flashing: '),
+    'keep the original zip to flash back. Test with ROFS3 changes first. Unverified on a phone: the .fpsx header has a 4-byte checksum (unknown algorithm) and signature blocks copied from the original, and the .vpl Nokia signature no longer matches (same as in the CFW releases themselves).'));
+  const logs = r.parts.filter(p => p.log).map(p => p.id + ':\n' + p.log).join('\n');
+  if (logs) items.push(el('details', {}, el('summary', { class: 'note' }, 'Build log'), el('pre', { class: 'hex' }, logs)));
+  box.replaceChildren(...items.flat());
+}
+
+// ---------------------------------------------------------------- new project dialog
+async function openNew() {
+  const dlg = $('newDlg'); $('newMsg').textContent = ''; $('fwUpload').value = ''; $('projName').value = '';
+  const list = $('fwList'); list.replaceChildren(el('div', { class: 'note', style: 'padding:6px' }, 'Loading…'));
+  dlg.showModal();
+  try {
+    const fw = await api('GET', '/api/firmware');
+    list.replaceChildren(...(fw.length ? fw.map(f => el('label', {},
+      el('input', { type: 'radio', name: 'fw', value: f.path, onchange: () => { $('fwUpload').value = ''; $('projName').value = suggest(f.path); } }),
+      el('span', {}, f.path), el('span', { class: 's' }, fmt(f.size))))
+      : [el('div', { class: 'note', style: 'padding:6px' }, 'No .zip or .fpsx files in the firmware folder.')]));
+  } catch (e) { list.replaceChildren(el('div', { class: 'bad' }, e.message)); }
+}
+function suggest(p) {
+  const b = short(p).toLowerCase().replace(/\.(zip|fpsx)$/, '');
+  const m = b.match(/(rofs\d|core|uda)/);
+  const base = /\.zip$/i.test(p) ? ((b.match(/reborn|delight/) || [b.slice(0, 20)])[0]) : (m ? m[1] : 'fw');
+  return (base + '-mod-' + new Date().toISOString().slice(5, 10)).replace(/[^a-z0-9._-]/g, '-').replace(/^[^a-z0-9]+/, '');
+}
+$('fwUpload').addEventListener('change', () => { document.querySelectorAll('input[name=fw]').forEach(r => r.checked = false); const f = $('fwUpload').files[0]; if (f) $('projName').value = suggest(f.name); });
+$('newCancel').onclick = () => $('newDlg').close();
+$('newCreate').onclick = async () => {
+  const name = $('projName').value.trim(); const msg = $('newMsg');
+  const fw = document.querySelector('input[name=fw]:checked'); const up = $('fwUpload').files[0];
+  if (!name) return msg.textContent = 'Enter a project name.';
+  if (!fw && !up) return msg.textContent = 'Pick a file or upload one.';
+  $('newCreate').disabled = true;
+  try {
+    if (up) { $('newDlg').close(); await uploadSource(up, name); }
+    else {
+      $('newDlg').close(); busy('Unpacking firmware… (large core files take a few seconds)');
+      await api('POST', '/api/projects', { name, firmware: fw.value });
+      busy(false); await loadProjects(name); toast('Firmware unpacked');
+    }
+  } catch (e) { busy(false); toast(e.message, true); }
+  $('newCreate').disabled = false;
+};
+
+// ---------------------------------------------------------------- wiring
+$('newBtn').onclick = openNew;
+$('projSel').onchange = () => { S.proj = $('projSel').value; if (S.proj) openProject().catch(e => toast(e.message, true)); };
+$('delProjBtn').onclick = async () => {
+  if (!S.proj || !confirm(`Delete project "${S.proj}" and its working files? (The source firmware is not touched.)`)) return;
+  try { await api('DELETE', P()); toast('Project deleted'); await loadProjects(); } catch (e) { toast(e.message, true); }
+};
+let ft; $('filter').addEventListener('input', () => { clearTimeout(ft); ft = setTimeout(renderTree, 150); });
+// dropping a zip/fpsx anywhere starts a new project
+document.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+document.addEventListener('drop', e => {
+  if (e.defaultPrevented) return;
+  const f = e.dataTransfer.files[0];
+  if (f && /\.(zip|fpsx)$/i.test(f.name)) { e.preventDefault(); uploadSource(f).catch(() => {}); }
+  else if (f) { e.preventDefault(); toast('To add files to the ROFS, drop them on the drop area of a folder.', true); }
+});
+loadProjects().catch(e => toast(e.message, true));
+</script>
+</body>
+</html>

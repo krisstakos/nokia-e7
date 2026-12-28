@@ -1,0 +1,4138 @@
+Changes to https://github.com/jkdansereau/goldeneye-pc-port.git for the Nokia E7.
+Base commit: fda76b69837e6c5aae436e0d3e798989e49b06d2
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: only our own lines are stored; the original has no licence (see LICENSING.md)
+
+file assets/animationtable_data.h
+base 8b11c576a2d594347420263d62eba1b1ac396c65db313055cdd45a4dd520fa70
+result 3f45c469a96555dc3b8ed08e1b58693af62d75c52c4eb1163e927725ab2ae9f8
+d200 1
+a200 1
+#if defined(__x86_64__) || defined(PLATFORM_E7)
+file docs/ROADMAP.md
+base be55694c107c252fb65de494b1fdfd82301efdc74c68e3ded147d6acc83b2b9c
+result cdc6b045c5987737ee4d3c177ecdf9a630515202a74d4a4a0ae8fbbab053fe35
+a178 1
+| Nokia E7 (Symbian^3) | real-phone test owed (phase 1 complete in EKA2L1, 2026-11-16) | D573; `e7/README.md` | Fork-side port in the sibling E7 ports' layout (`e7/`, `GoldenEye.pro`). In EKA2L1 it plays the intro, takes keyboard and touch input (drawn overlay; buttons follow the ini binds, the strip leaves the ammo counter clear), plays sound (QAudioOutput), opens the settings menu (the options overlay; touch buttons, taps on rows, or Backspace) and runs the file-select, mission-select and Dam (LE+ILP32 sidecars via `--abi ilp32`, GLES2 renderer). Vibration = player 1's Rumble Pak; HDMI keeps the screen awake while the cable is in. Gamepads attach through `e7/e7_pad.h` (for the planned Bluetooth multipad driver); with a second controller the 2-4 player split-screen match runs (Temple 2P: 10-21 ms CPU per frame). Profile (qemu ARM1136, `e7/prof/`): ~22 ms CPU per Dam frame at 680 MHz after the fast3d per-triangle hoist, packed colour attributes, the per-triangle state cache and the UV maths in the vertex shader (E7-default, `GE_PACKCOLOR`/`GE_TRICACHE`/`GE_UVSHADER`; per-triangle cost -38% instructions). **Next:** test on a real E7 (BCM2727 (VideoCore III) GPU time, memory, touch sensitivity, vibra, HDMI, the Bluetooth pad driver); PC golden capture for the shared fast3d code (also with `GE_PACKCOLOR=1 GE_TRICACHE=1 GE_UVSHADER=1`). |
+file docs/dev/findings-index.csv
+base 1235150640f8cb404e1b28e5d1a78ac6fb2b0e948b23b81bd571ccf924040df7
+result 69200c614bb6ad34dbb771c89a6acfa330383309c2144884073f3b7d9e070153
+a317 1
+D573,PARTIAL,"Nokia E7 (Symbian^3) port, phases 0-1:","PARTIAL 2026-11-15 (ABI/layout edits only; plays the intro, menus and the Dam level in EKA2L1; touch/audio/profiling owed, see entry)"
+file docs/dev/findings.md
+base 85a6a353b5990d2cf6294fe4608740188d0ed000cb3abb6cb510018b9ac4d93b
+result 32bc2f4b3304e8365c4511503efb88b9a81cbd956e0629bb63657d339e08aac1
+a725 1
+| D573 | **Nokia E7 (Symbian^3) port, phases 0-1: 32-bit ARMv6 / Open C / Qt `.sis` build; cart base moved to 0x30000000, identity `OS_K0_TO_PHYSICAL` + runtime host-memory map for seg_addr, GLES2/GLSL ES 1.00 renderer mode; LE+ILP32 data flavour for models, bg/stan and setups, audio banks** — full `## D573` entry at file tail | PARTIAL 2026-11-15 (ABI/layout edits only; plays the intro, menus and the Dam level in EKA2L1; touch/audio/profiling owed, see entry) |
+a18419 418
+
+## D573: Nokia E7 (Symbian^3) port, phases 0-1 — PARTIAL 2026-11-15 (ABI/layout edits only; boots to a rendered level in EKA2L1)
+
+**Scope.** A build of the port for the Nokia E7 (ARM11 @ 680 MHz, VFPv2,
+Broadcom BCM2727 GLES2, 256 MB, Open C on Symbian^3), in the layout of the
+sibling E7 ports (sm64, Shipwright, SpaghettiKart in the `<repos>` nokia-e7
+tree): `e7/CMakeLists.txt` builds the game + port layer with the nokia-cxx
+toolchain into `libge007_e7.a`; `GoldenEye.pro` + `e7/qt/main.cpp` link it
+into `GoldenEye.sis`. The PC `CMakeLists.txt` is untouched; `REGION_DEFS` are
+copied verbatim. `src/game` carries only the ABI/layout edits listed under
+*Phase 1, pass 2* (no logic changes).
+
+**Address model on E7 (the D441/portaddr.h windows).** Symbian has no
+`mmap(MAP_FIXED)`/memfd, and `0x80000000` is ROM space on the phone, so the
+two-view arena of `dram.c` cannot exist there.
+- `e7/e7_mem.cpp` reserves one disconnected local chunk (768 MB of address
+  space, no RAM) and commits pages only at the addresses the game needs:
+  the ROM image at the cart base and the 8 MB arena at
+  `PORT_DRAM_V1_BASE = 0x20000000`.
+- One view: `PORT_DRAM_K0_BASE == PORT_DRAM_V1_BASE`. The only live game
+  site that rebuilds a KSEG0 value, `title.c` (D58 gun barrel,
+  `OS_K0_TO_PHYSICAL(p) | 0x80000000u`), never dereferences it: it is stored
+  in G_VTX w1 and resolved by fast3d. `seg_addr()` maps
+  `[0x80000000, +PORT_DRAM_SIZE)` back to the arena under `PLATFORM_E7`.
+  The other four `| 0x80000000` sites (`bg.c` x2, `propobj.c` x2) are already
+  compiled out on PORT builds (D154). The rule-2 sign-off the maintainer gave
+  for editing those sites (2026-11-15) was therefore not used.
+- `ANIM_DATA_*` (D34): 32-bit ARM takes the existing lvalue branch;
+  `g_pc_animdata_base` is 0 there, so `(s32)&ANIM_DATA_x` is the offset, as on
+  the N64.
+
+**Other platform deltas** (all `PLATFORM_E7` / `e7/`): C files are compiled
+by `e7/ge-cc` without nokia-cxx's C++ prefix header (it force-includes Open
+C's `stdio.h`/`math.h`, clashing with the decomp's libc headers:
+`asin`/`acos`, and `errno` as a macro over `os.h` struct fields);
+`e7/shim/errno.h` drops the macro in C (Open C's `stdio.h` includes
+`errno.h`, glibc's doesn't); `input.c`'s one `_Thread_local` becomes a plain
+static (no thread pointer on Symbian); the D481 render worker is the Qt main
+thread (`portRenderWorkerPoll`, the GLES2 context lives there) and
+`main()` returns after starting the game threads; `gfx_sdl2.cpp` is replaced by
+`e7/gfx_e7.cpp` (keeps the `gfx_sdl*` names video.c uses); no update check,
+fork/exec relaunch or converter spawn; the log goes to `ge007.log` in the data
+folder (`E:\data\GoldenEye`, the working directory); every
+`pthread_create` gets >= 256 KB and condition variables use the Shipwright
+E7 wrapper (Open C timed waits corrupt their waiter queue).
+
+**Verified (EKA2L1, RM-626 firmware, no ROM):** the package installs and
+starts; `ge007.ini` is written to `E:\data\GoldenEye`; the log ends at
+`romdataInit: no ROM found`, and the game shows its "could not start"
+dialog. The touched port files still parse with the PC (x86-64) flags; a
+full PC build was not run (no SDL2 on the build host).
+
+**Phase 1, pass 1 (2026-11-15, EKA2L1 with a US ROM + PC-made sidecars).**
+Three of the phase-0 blockers are fixed; the boot now reaches the game
+threads and fails on 64-bit-only ROM data (below).
+1. **Cart base.** `PORT_CART_BASE` (portaddr.h, default 0x10000000) replaces
+   the literal in `romdata.c`, `pcmodels.c`, `main.c` and fast3d's
+   C-array texture test. The E7 build sets it to 0x30000000 and assembles a
+   copy of `romassets_<r>.s` with every `0x1xxxxxxx` symbol moved to
+   `0x3xxxxxxx` (`e7/CMakeLists.txt`). ROM and arena are then both high in
+   the one reservation; nothing below 0x10000000 is needed. Verified: ROM at
+   0x30000000, pcmodels at 0x30C00000, pccg after it.
+2. **Host pointers vs seg_addr.** On E7 `OS_K0_TO_PHYSICAL` is the identity
+   (`port/shim/PR/os.h`): a 32-bit host pointer fits a GBI word, so no small
+   physical offsets are produced at all, and `(OS_K0_TO_PHYSICAL(p) |
+   0x80000000)` (title.c) is mapped back by clearing bit 31. The process's
+   own memory is mapped at runtime (`e7MemScanHost`: module code/data/bss
+   from `RProcess::GetMemoryInfo`, plus every chunk named `<process>::*`),
+   and `seg_addr()` returns any address inside it unchanged before the
+   segment/physical heuristics. Handles to those chunks are never closed:
+   EKA2L1 unmaps a chunk (our own code chunk included) when an extra handle
+   closes, which crashed the first run inside `e7MemScanHost`.
+3. **GLES2.** `gfx_opengl.cpp` gains a `gl_es2` mode (E7 only): glad loads
+   through `gladLoadGLES2Loader` from a static name->address table of the 142
+   GLES 2.0 entry points (`e7/e7_glproc.c`, EGL for extensions); GLSL ES
+   1.00 (`#version 100`, highp vertex stage, `uTexSize0/1` uniforms in place
+   of `textureSize()`, float math in the blur loop, no `f` suffix); no VAO,
+   blit, MSAA or anisotropy; 3-point filtering falls back to linear;
+   `GL_RGBA`/`GL_RGB` internal formats; NPOT textures get no mips and clamp.
+   PC shader text is unchanged. Verified: `OpenGL ES 2.0 POWERVR (EKA2L1)`,
+   GLSL 100, framebuffer effects off.
+
+**Blocker found in pass 1 (resolved in pass 2): the ROM-data pipeline was x86-64-only.** The E7 is ILP32 like the
+N64 but little-endian like the PC, and the port only knows "N64 (BE, 4-byte
+pointers)" and "PC (LE, 8-byte pointers)":
+- Game-side ABI branches are written `#if defined(__x86_64__)`, so a 32-bit
+  PORT build silently takes the N64 path. First hit: `music.c` loads the
+  sfx/instrument banks raw (big-endian) and `alBnkfNew` rebases byte-swapped
+  offsets; the audio thread faults in `__initFromBank` reading 0x58420000.
+  The 23 sites: audio bank load + heap sizes (`music.c`, `memp.c`) and the
+  D39 image-bank symbol offsets and D40 ModelHitEntry pool (`image_bank.c`,
+  `objecthandler.c`, `initunk_005450.c`) need the PC path on E7; the rest are
+  PC trace code or are pointer-width-correct on 32-bit (`rsp.c`'s XOR).
+- The runtime D37 bank re-layout (`romdataFixupAudioBank`) writes 8-byte
+  pointer slots.
+- The three sidecar converters (`d43_emit.py` models, `d69_emit.py` bg/stan,
+  `d88_emit.py` + `d88_propdefs.py` setups) hard-code x86-64 offsets
+  (48-byte ModelNode, 16-byte Gfx slots, 80-byte stagesetup header). The
+  `d43`/`d88` layout probes only verify.
+
+The fix is a third data flavour, "LE + ILP32". ARM EABI and MIPS o32 lay out
+every game struct the same way (ILP32, natural alignment, 8-aligned 64-bit
+types), so the E7 sidecars are the N64 layout with each field little-endian.
+Pointer offsets stay N64 offsets, GDLs stay 8-byte slots, and no re-layout or
+GDL remapping is needed. Bitfields follow the PC (LE) rules the converters
+already apply. Plan: an `--abi ilp32` mode in the converters, verified with
+the layout probes compiled by the E7 toolchain (emitted to
+`pcmodels-<r>-ilp32/`, `pccg-<r>-ilp32/`); `romdataFixupAudioBank` sized by
+`sizeof(void *)`; the game-side `__x86_64__` guards that mean "PC data
+layout" widened to the E7 under the AGENTS.md rule-2 ABI/layout exception
+(selector change only, no logic), each listed here.
+
+**Phase 1, pass 2 (2026-11-15): LE + ILP32 data, boot to a rendered level.**
+Built as planned, `--abi ilp32` on all three converters (outputs in
+`pcmodels-<r>-ilp32/`, `pccg-<r>-ilp32/`, picked by `PORT_SIDECAR_SUFFIX`;
+the PC outputs are byte-identical to before). In EKA2L1 the E7 build now plays
+the intro (Nintendo/Rare logos, gun barrel, cast roll), takes input, and
+reaches the file-select, mission-select and the Dam level (no crash in
+minutes of running).
+- **Audio banks:** `romdataFixupAudioBank` sized by `sizeof(void *)`; the
+  23 `__x86_64__` "PC data layout" guards in `music.c`, `memp.c`,
+  `image_bank.c`, `objecthandler.c`, `initunk_005450.c`,
+  `animationtable_data.h` now also take the E7 (selector only).
+- **Gfx is 8 bytes on ILP32:** the `Gdma_le` `len:32` pad and `Gtri_le::rest`
+  exist only on LP64 (`port/shim/PR/gbi.h`). Before, fast3d walked display
+  lists at a 16-byte stride ("unknown GBI opcode 0x00").
+- **Font glyph pointers:** `romdataFixupFont` hard-coded offsets d+24/d+28;
+  now `ROMDATA_OFFSEXP(fontchar, pixeldata)`. The stale glyph pointer made
+  `import_texture` fault.
+- **bg/stan (`d69_emit.py`):** `bg_portal_data_entry` stays 8 bytes
+  (`{u32 off; u8 x4}`), `stan` arrays hold 4-byte slots; portal delta
+  `(PREC-8)*(n+1)`.
+- **Setups (`d88_emit.py`, `d88_propdefs.py`):** in-place LE swap of the N64
+  layout (`emit_usetup_ilp32`); propdef records are swapped per word kind
+  (HDR/HH/VERB/BS/B0132/B1023, the same per-field rules as the PC pass at N64
+  word positions). `loadobjectmodel.c sizepropdef` gets an E7 arm returning
+  the N64 word counts (the PC arm returns the widened ones).
+- **Model slots:** `objecthandler.h` `ModelSlot`/`AnimModelSlot` use the
+  x86-64 re-layout under `#ifdef PORT` (D53.2); on the ILP32 `Model`, which is
+  the N64 layout, that punned the wrong fields (`unk08` @0x10 vs `obj` @0x8),
+  so two live objects shared one model and teardown (chr + weapon free)
+  faulted at random. The PC arm is now `PORT && !PLATFORM_E7`.
+- **`specialportalarray` walk (`bg.c sub_GAME_7F0B37EC`):** ended at
+  `&g_BgCurrentRoom`, i.e. relied on the linker placing that word right after
+  the array (true on the N64 and the PC links). Under GNU/ARM link order other
+  data sits between, so the walk ran off the array and spun forever in
+  `0xFF`-terminated pairs. Bound is `ptr + sizeof(specialportalarray)` under
+  `PORT` (same bytes on every build).
+- **GLES2 frame dump:** `gfx_opengl_dump_bound_fbo` under `gl_es2` binds the
+  default framebuffer and reads `GL_RGBA` (`glReadBuffer` /
+  `GL_READ_FRAMEBUFFER` are null in the loader; the old call hung the
+  renderer).
+- **Input:** `e7/e7_input.cpp` feeds Qt key events to SDL's keyboard state
+  (`SDL_SendKeyboardKey`), which `input.c` already polls; the ini bindings
+  apply (Enter/Select = Start, Q = Action, E = Cancel). The PC layout fires
+  only on Mouse 1, so on the E7 the one-time GEPD bind preset in `input.c`
+  makes Fire `Mouse 1,Space` (`#ifdef PLATFORM_E7`; fresh inis only, an
+  existing ini keeps its value). Touch (same file): the left half is a
+  floating 8-way stick, the right half holds round buttons (Fire, Aim, A =
+  Action, B = Cancel, Reload, Crouch) with the menu and Start buttons in the
+  top corners, and a drag anywhere else on the right is mouse-look. Each zone
+  presses what its action is bound to (`inputBindingSlot`: Forward /
+  StrafeLeft / Back / StrafeRight for the stick), so it follows ini edits; a
+  `Mouse N` bind becomes `SDL_SendMouseButton`. `input.c` reads mouse deltas
+  and buttons only while captured (on the PC a click in the window arms it,
+  `video.c` -> `inputNotifyClick`), so a look touch or a mouse-bound button
+  calls `inputNotifyClick()`. Verified in EKA2L1 in Dam (pointer
+  down/move/up through the control API): the stick walks forward, a 100 px
+  look drag turns right, touch Fire and Space each fire one round (7 -> 6 ->
+  5).
+- **Touch look and editing (2026-11-16):** the first overlay (scissored
+  `glClear` squares and a 3x5 pixel font) looked blocky next to the other E7
+  ports, so it now follows Shipwright's: `e7_touch_overlay` builds a list of
+  sprites in a virtual 640x360 space and the Qt frontend draws them
+  (`e7fe_touch_draw`, `e7/qt/main.cpp`): QPainter-rendered antialiased discs
+  with line icons (N64 colours: A blue, B green, Fire red), cached as
+  textures, drawn as quads by a two-attribute program. fast3d caches GL
+  state between frames, so the program, array buffer, texture unit 0,
+  framebuffer, viewport, blend/depth/cull/scissor, colour mask and vertex
+  attributes 0-1 (pointer included; the others' enable bits) are read before
+  and written back after; alpha writes stay off (opaque surface). Settings
+  are config keys registered by a static constructor in `e7_input.cpp`, so
+  they live in `ge007.ini` (`E7.Touch.Mode` Off/Auto/Always, `.Opacity`,
+  `.Size`, `.Mirror`, `E7.Touch.<button>.X/Y`, -1 = default), and the
+  options overlay shows them on the Mouse page, renamed TOUCH & MOUSE on the
+  E7 (`#ifdef PLATFORM_E7` rows in `optionsoverlay.c`, whole-row taps for the
+  two action rows, section-reset defaults). "Move touch buttons" closes the
+  menu and lets the buttons be dragged (the menu button ends it and saves);
+  "Reset touch layout" restores the defaults. With Touch buttons Off or
+  hidden by a key press only a faint menu button stays. Verified in EKA2L1:
+  the new overlay over Dam with the game frame unchanged under it, the
+  menu's Touch rows, dragging Fire and the saved `X = 440 / Y = 280`, Fire
+  firing at its new place (7 -> 5), Reset, and Stick right mirroring
+  everything.
+- **Settings menu:** the port's own options UI (the F10 overlay,
+  `optionsoverlay.c`; also the file-select "PC Options" label) is the E7
+  settings menu: video, audio, mouse/look, controller, game, key bindings.
+  It opens with the menu touch button (top left) or
+  Backspace, both calling `optionsOverlayToggle()` from the Qt main thread,
+  which on the E7 is the host thread `video.c` calls it from. The overlay
+  reads raw keys (arrows, Return, Backspace) and the pad, not the action
+  binds; Backspace on the keyboard is then the menu's Back, as on the PC.
+  Rows, dropdowns and sliders take taps: while the overlay is open only the
+  menu button stays on screen and any other touch is the mouse pointer (`SDL_SendMouseMotion` absolute +
+  left button), which `optionsoverlay.c` already hit-tests in window pixels
+  (these surface pixels) as PC clicks. The overlay samples the button once
+  per poll (every VI retrace, scheduler thread), so a release is held back
+  until the press has been down 60 ms and sent from the frontend tick
+  (`e7_input_tick`). Verified in Dam: the menu button opens it, tapping a
+  page opens it, the menu button closes it and Fire then fires.
+- **Vibration and HDMI:** the phone's vibra (nokia-e7's shared
+  `common/e7vibra`, `CHWRMVibra`) is player 1's Rumble Pak:
+  `inputRumbleSupported(0)` is 1 on the E7, so `osContStartQuery` reports
+  `CONT_CARD_ON` and the game's own `joyRumblePak*` path runs; `inputRumble(0,
+  ...)` switches `e7vibra_motor`, which turns the game's on/off pattern into a
+  strength, scaled by `Input.RumbleScale` (the menu's Vibration slider). The
+  frontend ticks it per presented frame and stops it while the menu is open
+  or the app is in the background. HDMI: Symbian^3 mirrors the screen to the
+  TV itself; the frontend watches the cable (`CAccMonitor`, event driven, from
+  the Shipwright E7 frontend) and keeps the screen from timing out while it
+  is in. The touch overlay already hides on the first key press. Neither can
+  be exercised in EKA2L1 (no vibra or accessory server); both are phone tests.
+- **Gamepads and multiplayer (`e7/e7_pad.h`).** The phone's SDL (2.32) has
+  only the dummy joystick driver and no virtual-joystick support, so an
+  external pad driver (the planned Bluetooth multipad) attaches pads through
+  `e7_pad_attach` / `e7_pad_button` / `e7_pad_axis`, and the link wraps the 15
+  SDL game controller calls `input.c` makes (`GoldenEye.pro` and
+  `e7/prof/run.sh`: `--wrap=SDL_NumJoysticks`, `SDL_GameControllerOpen`,
+  `...GetButton`, `...GetAxis`, `...Rumble`, ...) onto them; handles from
+  `e7_pad.c`'s static pool are told apart by address, anything else goes to
+  the real SDL function. `input.c` is unchanged: pads take seats in attach
+  order (each attach is a new instance id, so a detach + attach acts as a
+  replug), the controller mask unlocks the Multiplayer menu, and
+  `Input.MPMode` Auto makes touch/keyboard P1 with one pad (the pad P2) and
+  the pads P1..PN with two or more. The game's rumble for a pad lands in
+  `e7_pad_rumble` for the driver to play; the phone vibra is now only a
+  pad-less player 1's Rumble Pak (`inputRumble`, `#ifdef PLATFORM_E7`).
+  Test switches: a file `e7testpads` in the data folder holding n attaches n
+  idle pads in the app; `GEPROF_PADS=n` / `GEPROF_MP=1` in the profile.
+  Verified in EKA2L1 with one test pad: Multiplayer selectable, the default
+  2-player Temple match starts in split screen (`D416 split=1 players=2
+  stage=38`), the keyboard turns player 1's view only, and it ran >1 min to
+  frame 6000 without a fault. Profile (Temple, players at the start, high
+  model is the upper figure): 1 pad (keyboard P1 walking) 9.9-16.7 ms CPU per
+  game frame, 2 pads (both idle) 12.6-21.2, 3 pads / 3 players 15.8-26.8, all
+  lighter than solo Dam (18.6-31.3): Temple is the smallest arena. A real pad
+  driver, rumble on a pad and the larger arenas are phone tests.
+- **Audio:** `port/src/audio.c` uses SDL's queued-audio API, and the phone's
+  SDL has no output driver (`SDL_InitSubSystem: No available audio device`).
+  The link wraps those calls (`GoldenEye.pro`: `--wrap=SDL_InitSubSystem`,
+  `SDL_WasInit`, `SDL_OpenAudioDevice`, `SDL_QueueAudio`,
+  `SDL_GetQueuedAudioSize`, ...; audio flags only, others pass through) onto
+  `e7/e7_audio.c`, which forwards to a QAudioOutput sink in the frontend (the
+  Shipwright E7 `AudioSink`: the game's audio thread appends under a mutex,
+  the Qt thread feeds the device each tick, linear resampling if DevSound
+  refuses 22050 Hz). `audio.c` runs unchanged: queue limit, the D204 AI-length
+  regulator and master volume all see the sink's queue depth. Verified in
+  EKA2L1 with the host's PulseAudio passed into the container (`EKA_FLAGS`
+  with the Pulse socket + cookie): the device opens at 22050 Hz, no D204 drops
+  over 50 s, and the emulator's own Pulse stream carries the title music
+  (RMS ~400-1100). Without a host audio device EKA2L1's cubeb stream fails,
+  the sink never drains and `audio.c` drops blocks as designed (D204 notes),
+  the game unaffected.
+- **Intro-swirl stack overrun (porting-notes D8 class, D189 instance).**
+  `bondviewCalcIntroSwirlCamera` (`src/game/bondview2.c`) declares
+  `f32 pointbuf[10]` but its loop stores to `pointbuf[0..11]` and the spline
+  reads `[9..11]`. MIPS frames leave room past the array; GCC's ARM frame
+  puts the caller's saved registers there, so the first Dam intro swirl in
+  the profile build faulted in `bondviewFrozenCameraTick` on `r4 =
+  0x450c5b5d` (a float used as a pointer). Widened to `[12]` under
+  `#ifdef PORT` (all port builds), the bounded local-scratch case the D189
+  policy allows. Same values, in bounds; no logic change.
+- **Profile (ARM1136 model, `e7/prof/`).** `run.sh` builds the game and port
+  layer with the phone's code generation (ARMv6, VFP, softfp, ARM mode) as a
+  static headless Linux binary with counting GL stubs (`prof_host.cpp`
+  stands in for the Qt frontend, `e7_mem.cpp` and `e7_diag.cpp`), plays a
+  scripted run (Start through the menus into Dam, then walk, turn and fire)
+  under `qemu-arm -cpu arm1136` with the c1/sm64 counting plugin
+  (instruction classes, 16 KB L1 I/D caches), and `analyze.py` turns the
+  per-thread counters into ms per game frame at 680 MHz. Two real-time runs
+  of 300 and 600 Dam frames: **19-39 ms CPU per game frame** (low..high cost
+  model), i.e. 25-50 game fps if CPU-bound; GPU time is not modelled. Split
+  (600-frame run, high model): fast3d on the host thread 19.8 ms, game
+  thread 6.4, audio synthesis 5.1, scheduler 0.8. Per function (hot run):
+  `gfx_sp_tri1` 35%, `gfx_run_dl` 12%, `gfx_sp_vertex` 6%, the audio
+  `a*Impl` mixers ~10%, texture import ~4%, `e7MemIsHost` 0.4% (its scan
+  cost is a non-issue). GL per frame, median [p95]: 107 [214] draws, 690
+  [2353] triangles, 149 [544] KB of vertex data, 39 [65] program switches.
+  Gotchas found on the way: (1) passing `-DCMAKE_C_FLAGS` on the CMake
+  command line replaces the toolchain's `CMAKE_C_FLAGS_INIT`, which had
+  silently built the game soft-float (every float op an `__aeabi_*` call,
+  about 3x the cost); `run.sh` now passes the arch flags explicitly and
+  checks them. (2) `GE_DETERM=1` is not representative here: while the
+  scheduler waits for the render it keeps asking for messages and gets a
+  fresh retrace each time, 270-450 per game frame, each polling input and
+  waking the game thread (`inputComputePad`, `actHeld`,
+  `watchSettingsGameTick` topped that profile), and the game's timestep
+  follows that clock. The default is the wall-clock tick (qemu with the
+  plugin runs at a phone-like 4-7 retraces per game frame);
+  `GEPROF_DETERM=1` keeps the repeatable mode and `analyze.py` flags it; it
+  is not repeatable enough for a frame-hash A/B either (runs drift apart at a
+  menu fade, the D117 wall-clock class), so render changes are checked
+  visually in EKA2L1 and by construction.
+- **fast3d per-triangle hoist.** In `gfx_sp_tri1` the UV terms that depend
+  only on the tile (shift scale, `uls/ult`, texture size, clamp limits, the
+  half-texel and bilerp flags) are computed once per triangle instead of per
+  vertex, and the colour, fog and grayscale `x / 255.0f` divisions read a
+  256-entry table built with the same division. Bit-identical by construction:
+  `u / 2^s` became `u * 2^-s`, a power-of-two scale and so exact (also under
+  FMA contraction, where the product rounds nothing); every other expression is
+  unchanged. `gfx_sp_tri1` dropped 21% in instructions; the whole-run hot
+  estimate is 22.9 ms CPU per Dam frame (real-time run: 18.9-31.9 ms low..high,
+  host thread 11.1-18.7), within the game's own 20-30 fps pacing. EKA2L1 Dam,
+  menus and HUD unchanged. Shared fast3d code: the PC golden capture
+  (`tools_pc/verify.sh dam`) is owed on a PC box (no SDL2 here).
+- **Renderer work moved off the per-triangle path (2026-11-16).** A
+  per-source-line attribution of the hot profile (addr2line over `hot.csv`)
+  showed `gfx_sp_tri1`'s cost spread over the per-triangle state derivation
+  (combiner key and lookup, texture geometry with a `__udivsi3`, wrap
+  windows, shader/blend checks), the backface-cull divides and the vertex
+  emit, not in transform or lighting. Moving the transform into the vertex
+  shader would save at most the ~1.9 ms of `gfx_sp_vertex` and is blocked by
+  the CPU cull, trivial reject and the D543 near clip, which need clip-space
+  positions. Four changes, all on by default on the E7 only:
+  (a) **Packed colours** (`GE_PACKCOLOR`, gfx_opengl.cpp
+  `gfx_packed_colors`): the combiner-input and grayscale attributes are four
+  normalized `GL_UNSIGNED_BYTE`s in one slot of the float vertex buffer, so
+  the GPU's vertex fetch does the `/255` (GL defines the normalized-byte
+  conversion as `c / 255`, the same value as the old table), and inputs that
+  don't read the vertex (prim, env, prim/env alpha, LOD fraction constants)
+  are worked out once per triangle. The colour bytes come from the same
+  `shader_input_mapping` switch (`gfx_input_rgba`). The vertex buffer shrank
+  from 229 to 160 bytes per triangle. Shaders are unchanged.
+  (b) **Divide-free cull**: the projected cross product after the w<0
+  parity flip has the sign of `-det[x y w]` of the three clip-space vertices
+  (`cross = -det / (w1 w2 w3)` and the flip cancels the sign of the product),
+  so the six divides are gone; it differs only in the rounding of
+  near-degenerate (edge-on) triangles and where a `w == 0` gave NaN.
+  (c) **Per-triangle state cache** (`GE_TRICACHE`, `gfx_tsc`): the state
+  block of `gfx_sp_tri1` (depth mode, viewport/scissor, combiner, texture
+  geometry and wrap windows, sampler, shader program, blend, clip
+  parameters) depends only on the RDP/RSP state, so it is reused while no
+  command other than `G_VTX`/`G_FLOATVTX_EXT`/`G_COL`/`G_TRI1`/`G_TRI4` has run
+  (`gfx_run_dl` sets `gfx_tri_dirty`; so do `gfx_run` and
+  `reset_texture_state`, which frees the combiners); rects always recompute.
+  `GE_TRICACHE=2` recomputes on every hit and counts fields that differ from
+  the cache: 851,968 hits over the title, menus and 600 Dam frames, 0
+  mismatches.
+  (d) **UV maths in the vertex shader** (`GE_UVSHADER`,
+  gfx_opengl.cpp `gfx_uv_shader`): the vertex buffer carries the raw S/T and
+  the per-texunit terms (shift scale / 32, `uls/ult`, the D74 wrap period and
+  origin, the RC3 overflow clamp, half-texel and bilerp, the texture-size
+  normaliser, the clamp limits that were attributes) arrive as `uUVn[4]`,
+  uploaded at draw time when they differ from what the program has.
+  `gfx_sp_tri1` flushes before they change; a probe first showed that in GE
+  they only change together with a texture load, which flushes anyway (0
+  extra draw calls over 600,000 triangles). The terms are rebuilt only when
+  the state block ran or for a rect (`gfx_uv_stale`, sticky because the D543
+  near clip can return between the state block and the rebuild).
+  `GE_UVSHADER=2` evaluates the shader formula in C on the uniforms and
+  compares it with the CPU result for every vertex, and checks every skipped
+  rebuild: 3.1M coordinates (25,800 through the D74 wrap with
+  `GE_WRAPFIX=1`), worst difference 0; 262,144 skips, 0 stale (the first
+  version had 237, the near-clip hole). On the GPU the division and `mod`
+  may round in the last bit (sub-texel). Result per drawn triangle
+  (per-triangle because the scripted runs draw different triangle counts,
+  D117): `gfx_sp_tri1` 2,465 -> 1,532 instructions (-38%) and 5,196 -> 3,903
+  modelled cycles (-25%; cache misses are now a larger share) for (a)-(d)
+  together; the whole-run hot estimate is 21.8-23.0 ms per Dam frame
+  depending on the scene the run reaches. EKA2L1 Dam, the pause watch (text,
+  clamped rects), HUD and touch overlay render as before. The PC defaults are
+  unchanged (all four off/`#if`); a PC golden A/B with `GE_PACKCOLOR=1
+  GE_TRICACHE=1 GE_UVSHADER=1` is owed with the hoist's.
+- **`Video.SafeAreaCrop`** was defaulted off on the E7 early on, when the
+  crop showed the picture shifted ~80 px right and clipped. It no longer
+  reproduces with the finished ILP32/viewport work: with it on, the 4:3 front
+  end matches the crop-off frame except D246's intended 1-unit side trim, and
+  Dam fills the screen without the black overscan bars that the crop-off
+  build shows. The E7 special case is gone; the default is the PC's (on).
+- **Layout pins:** `e7/e7_layout_check.c` (compiled by the E7 toolchain)
+  asserts `Gfx` 8, `fontchar` 24/20, `stagesetup` 40, `PadRecord` 44,
+  `BoundPadRecord` 68, `waypoint` 16, `waygroup` 12, `PathRecord` 8,
+  `AIListRecord` 8, `SetupIntroCamera` 40, `ObjectRecord` 128, `DoorRecord`
+  256, `GuardRecord` 28, `bg_portal_data_entry` 8, `bg_room_data` 24.
+
+Debugging notes worth keeping: with `-finstrument-functions` a callee that
+returns a value through a `void` prototype (`get_ptr_allocated_block_for_vertices`
+in `chr.c`, called through `vtxallocator`) loses `r0` on ARM, so probes can
+create bugs that the plain build does not have; EKA2L1's fault log prints
+registers that do not always match the faulting instruction, so disassemble
+and think in terms of NULL + field offset (reads of 0x4/0x6 = a NULL struct).
+
+**Still open (real phone only):** speed and memory on the BCM2727 (VideoCore III) (EKA2L1
+renders on the host GPU; GPU time is not in the profile), stick/look
+sensitivity on the real screen, vibration and HDMI, the Bluetooth pad driver
+on `e7/e7_pad.h` (multiplayer itself runs). Optional later (but see the
+renderer bullet above: transform is not the cost): move
+vertex transform and fog into the shaders (fast3d is still about half the
+CPU); the PC golden capture for the shared fast3d hoist.
+
+**E7 speed pass, 4.7.14 (2026-12-22, `PLATFORM_E7` only; not yet measured on the phone).** `gfx_pc.cpp`: `gfx_sp_vertex_e7`, `gfx_sp_tri_e7` (also drops triangles wholly behind the near plane before the state setup: 26% of Dam's), `EmitPlan` (packed fog word), palette hash only on change, one colour+depth clear. `gfx_opengl.cpp`: GL state shadow, lean fragment shaders (interval analysis drops wraps/clamps that cannot act), exact RGBA5551 uploads. `mixer.c`: steady-gain mix, unrolled ADPCM, ssat. `libultra.c`: RFastLock mutexes, lock-free registered-queue lookup. Checked by running the original code beside the new in the profile build (Dam): 1.5M vertices, 1M triangle decisions, 1.4M emitted vertices, 0 differences (vertices within 1e-4 relative); mixer output identical over 40,000 random rounds under qemu-arm. EKA2L1: menus match 4.7.13 to a mean pixel difference of 0.03 or less, Dam played with shooting. The old log's "run" time included overlay and swap, so earlier phone run/swap splits say nothing about the GPU.
+
+**4.7.14 on the phone (2026-12-22): Dam 14-38 fps, draw 16-67 ms, swap ~2 ms (not GPU-bound); draw time follows triangles (~27 us each), not draws.** 4.7.15: Symbian starts threads with the VFP in full IEEE mode (denormals trap to the kernel); every thread now selects RunFast. Also a 32-byte `LoadedVertex`, a 70 ms sound cushion (the device touched 0 ms), a per-thread `cpu:` line, `sample.on`, and right-stick look no longer flight-style by default (`PAD_LOOK_NEGATE`; "Invert look" gives the N64 way).
+
+**4.7.15 on the phone (2026-12-22): no fps gain (Dam ~18 fps in busier views, 28.4 us per triangle against 29.9).** Its `cpu:` lines correct the paragraph above: the render thread was on the CPU only 39-50% of the time and all our threads together 58-72%, while "draw" filled nearly the whole frame. Around 30-40% of the time is therefore outside our threads: waiting inside GL calls, or other processes. "Not GPU-bound" is NOT established; swap time alone doesn't show it. The session froze at frame 1653: the scheduler thread was in the same `User::After` in three dumps over 10 s, the main thread had a message waiting but did not run, and perf.log stopped. Likely cause, not proven: `SDL_AtomicLock` polls with `SDL_Delay(0)`, and that loop in the top-priority scheduler starves the lower-priority lock holder. EKA2L1 does not reproduce it (SDL's lock and the new one both pass a forced collision there).
+
+4.7.16: `SDL_AtomicLock` wrapped to sleep 500 us between tries (`e7/e7_atomics.c`), thread dumps print their stack addresses again (the range underflowed), sound cushion back to 1024 (1536 did not stop the device touching 0 ms), and `sample.on` runs the GPU/driver speed test. Not yet measured on the phone.
+
+4.7.16 on the phone (speed test, Dam; least squares over 18 `TEST` lines): ~0.2 ms wall per draw call, ~12 us per triangle, no constant part. The 80x45 picture was no faster, so pixels are not the limit; without draw calls the drawing fell from 44 to 13-17 ms. The processor was 93-96% busy. Dam makes 120-190 draws a frame.
+
+4.7.17 (`port/fast3d/gfx_opengl.cpp`, E7 only): fewer draw calls. (1) Draws are held and join an earlier one with the same state when they may pass everything between: both solid (no blend, depth test + write), or screen boxes that do not touch. Alone this saves only ~8%, because one Dam frame had 163 draws in 147 states but 36 states if textures are ignored. (2) So solid textures up to 64x64 are also copied into four 512x512 5551 pages, repeated/mirrored/clamped as GL would around the used range, with their own mip levels; coordinates are worked out on the CPU for those draws and the shaders are unchanged. Pages are filled between frames (6 cells a frame) and emptied on a level change, or when full and less than half still used. Emulator: 20-35% fewer draws in Dam, Facility and Bunker 1, 9% on the Train watch screen. Self-check (each frame drawn merged and unmerged): at most 73 of 230,400 pixels differ by more than 24/255. Phone result pending. EKA2L1 checks `glTexSubImage2D` against the size of the last level given to `glTexImage2D`, so the full-size level is defined last.
+
+4.7.17 on the phone: no gain. At equal load the drawing time is that of 4.7.15/16 (~170 draws, ~2,075 triangles: 75 ms against 70). So the "0.2 ms per draw" above was a misreading: the processor is full (idle 3-8%), the render thread gets about half of it, and every ms of its CPU time costs about 2 ms of frame. Without draw calls it used ~12 ms of CPU a frame, with them ~23.
+
+4.7.18: fewer GL calls of every kind, not only draws. (1) Texture coordinates of held draws are finished on the CPU, so `uUV` no longer changes per draw; the clamp limits are sent on their own, when they change. (2) A program that reads one texture twice binds it once (`uTex1` set to unit 0). (3) A held draw goes next to one of the same program where it may pass what lies between. (4) What is held goes over as one vertex and one index buffer (three pairs in turn), not per-draw client arrays. (5) The search uses 32-byte keys. ARM1136 profile, Dam frames over 1,500 triangles: 1,208 -> 794 GL calls (604 -> 395 per 1,000 triangles). The phone compares five ways itself (20 frames each in turn, 9 rounds, first level) and keeps the cheapest: `WAY` lines in perf.log. Self-check in Dam, Facility, Surface 1 and Aztec: at most 111 of 230,400 pixels differ by more than 24/255. Phone result: drawing time at equal load 22% below 4.7.17 (1.64 against 2.10 ms per load unit, about 1.5 once it had chosen). The phone's own comparison, ms per load: buffers 1.49 (chosen), buffers + pages 1.71, arrays 1.95, direct 2.01, arrays + pages 2.02.
+4.7.19: our own display-list code, which was most of what remained. (1) The shared texture pages are removed, as they made the phone slower; buffers are the fixed way and the comparison runs only with `waytest.on`. (2) A matrix, display-list call or return, or RDP sync no longer makes the next triangle work its material out again (`op_effect` in `gfx_run_dl`); none of them changes what `gfx_tsc` holds. (3) Palette loads compare two entries at a time, and the 512-byte hash is worked out only when a CI8 texture needs it. (4) A 256-entry memo sits in front of the texture cache map. (5) Debug probes are compiled out of `gfx_sp_tri1` on the E7. ARM1136 profile: 12.7 -> 10.8 us of drawing code per triangle. Self-check against the old rules (every command invalidates, no memo, always hash; draws not merged) in Dam, Facility, Surface 1 and Aztec, 161 frames: at most 5 of 230,400 pixels differ. Phone result (Dam, 19 log lines): 1.34 ms of drawing per load unit against 1.64 in 4.7.18, or about 1.30 against 1.50 with the 4.7.18 comparison stage left out; render CPU per load 0.71 against 0.83. About 1,770 triangles a frame at 24.5 fps on average. No freeze. The processor is still full (95%).
+4.7.20: `Video.LodDistance` defaults to 50 on the E7 (100 = the N64). An ini still at 100 is moved once (`Video.DefaultsRev` 2). In the levels looked at (Dam, Facility, Surface 1, Runway) only the characters have detail levels: two per body part, the switch at 1,278 units (959 on Surface 1), and the simpler one has no practical far limit, so nothing disappears at a shorter setting. Triangles, setting changed every 4 frames in the same scene, five levels: 1-4% fewer on average, 9-27% in windows with a guard at middle distance; 25 gives little more than 50. The menu row is "Guard detail distance", 0.25x-2x. "Reset to defaults" and the Modern preset used the PC's 2.0x draw and LOD distances on the E7; they now use 1.0x and 0.5x. Phone result pending.
+4.7.21: with a gamepad connected the menu button stays (drawn at 50%, was hidden with all other touch controls) and still takes taps; the other touch controls stay hidden and dead. Alone on the screen after a key press it is 50% too (was 30%).
+file docs/porting-notes.md
+base 86efa0e4407e0cf5b12a2adea6331ec8a46b5247a01b2fe7c485dc241ee7c8aa
+result 09d2a9e909d309fbab776c9e3e103eaeb2b67756f35344c738945819bb7fae17
+d1214 1
+a1214 7
+  `[-3 .. 11]` (the stores reach `[0..11]`). **D573: fatal on 32-bit ARM
+  without any protector** — GCC's frame put the caller's saved `r4` right
+  after the buffer, so `bondviewFrozenCameraTick` faulted on a float bit
+  pattern (`0x450c5b5d`) as a pointer on the first Dam intro swirl. Widened to
+  `[12]` under `#ifdef PORT` (all builds). Tell: a callee-saved register
+  holding a float-looking value right after a call into a byte-matched
+  function.
+a1886 3
+
+### fast3d derived-state caches: invalidate on every writer, and verify with a recompute mode (D573)
+Caching what `gfx_sp_tri1` derives from RDP/RSP state is exact only if every writer of that state sets the dirty flag: every DL command except vertex loads and triangles, plus `gfx_run` and `reset_texture_state` (it frees the combiners a cache may point at); rects patch state around their call, so they always recompute. A second cache fed by the first must stay stale until it is actually rebuilt: `gfx_sp_tri1` can `return` between the state block and the consumer (the D543 near clip drops a fully-behind triangle there), so a "state just changed" local flag misses an update. Give every such cache an env `=2` mode that recomputes on every hit and counts differences (`GE_TRICACHE=2`, `GE_UVSHADER=2`); run it headless under `e7/prof/run.sh` over title, menus and a level, with opt-in paths (`GE_WRAPFIX=1`) turned on so their branches are covered.
+file port/fast3d/gfx_opengl.cpp
+base fccf952f9af0dce7aafd80f4cec5c1aa225c8bc3628fc7990a924da53201f53b
+result 524a7fb9223fcc8cd5caf5413d648b9bed309ae8f6db6cc040f57f729c3bee90
+a4 1
+#include <string.h>
+a21 9
+#include "platform.h"
+
+#if defined(PLATFORM_E7)
+/* D573: the Nokia E7 is GLES 2.0 only (BCM2727). glad gets its entry points
+ * from a static table (no SDL video on the phone); the shaders are GLSL ES
+ * 1.00 (no textureSize, no integer ops, no `f` suffix); no VAOs, blits, MSAA
+ * or anisotropy; NPOT textures can't repeat or mipmap. All under gl_es2. */
+#include "../../e7/e7_glproc.h"
+#endif
+a31 1
+    bool attrib_packed[16];   /* D573: 4 normalized bytes in one float slot */
+a35 8
+    GLint tex_size_locations[2];   /* D573 GLES2: uTexSize0/1 (no textureSize()) */
+    GLint uv_locations[2];         /* D573: uUV0/1[4] (gfx_uv_shader) */
+    float uv_vals[2][16];          /* what this program last got */
+    GLint clamp_locations[2];      /* E7: uCl0/1, texel clamp limits (gfx_e7_lean) */
+    float cl_vals[2][4];
+    bool plain_uv;                 /* uv_vals came from a DrawState with plain_uv */
+    GLint tex1_location;           /* uTex1, and the unit it reads */
+    signed char tex1_unit;
+a65 12
+static bool gl_es2 = false;   /* D573: GLES 2.0 / GLSL ES 1.00 (E7) */
+/* D573 GLES2: the size of every texture (by GL name) and which one each tile
+ * has bound, for the uTexSize uniforms and the NPOT rules. */
+static std::vector<uint32_t> gl_tex_dims;   /* (w << 16) | h */
+static GLuint gl_tile_tex[2];
+static int gl_active_tile;
+static uint32_t gl_tex_dim(GLuint id) { return id < gl_tex_dims.size() ? gl_tex_dims[id] : 0; }
+static bool gl_dim_pot(uint32_t v) { return v && !(v & (v - 1)); }
+static bool gl_tex_npot(GLuint id) {
+    const uint32_t d = gl_tex_dim(id);
+    return !gl_dim_pot(d >> 16) || !gl_dim_pot(d & 0xffff);
+}
+a67 67
+
+/* D573: colour attributes (combiner inputs, grayscale) as 4 normalized bytes
+ * in one slot of the float vertex buffer: the GPU's vertex fetch does the
+ * /255 the CPU used to do per vertex, and the buffer shrinks. The shaders
+ * are unchanged (a vec3/vec4 attribute reads normalized bytes as floats).
+ * On by default on the E7 only; GE_PACKCOLOR=0/1 overrides (PC A/B). */
+int gfx_packed_colors(void) {
+    static int v = -1;
+    if (v < 0) {
+        const char* e = getenv("GE_PACKCOLOR");
+#if defined(PLATFORM_E7)
+        v = !(e && e[0] == '0');
+#else
+        v = (e && e[0] == '1') ? 1 : 0;
+#endif
+    }
+    return v;
+}
+
+/* D573: the texture-coordinate maths in the vertex shader. The vertex buffer
+ * carries the vertex's raw S/T (vi->u, vi->v); the per-texunit terms
+ * gfx_sp_tri1 used to apply on the CPU arrive as uniforms, uUVn[4]:
+ *   [0] = (shift scale S / 32, shift scale T / 32, uls / 4, ult / 4)
+ *   [1] = (D74 wrap period S or 0, period T or 0, wrap origin S, origin T)
+ *   [2] = (tile image width, height (the RC3 overflow clamp), half-texel
+ *          multiplier (0.5 or 1), bilerp offset (0.5 or 0))
+ *   [3] = (texture width, height (the normaliser), clamp limit S, T)
+ * gfx_sp_tri1 flushes the batch before they change, so one batch has one
+ * set; in GE they only change with a texture load, which flushes anyway (a
+ * probe over title, menus and Dam: 0 extra draw calls). The clamp limits
+ * that were per-vertex attributes come from [3].zw. GE_UVSHADER=0/1
+ * overrides the default (on on the E7 only). */
+int gfx_uv_shader(void);
+/* E7: leaner programs for the VideoCore III, which is weak per pixel. The
+ * combiner's overflow emulation (two mod() wraps and a clamp) is left out
+ * where the inputs' ranges show it cannot change the result, and the texel
+ * clamp limits are uniforms, not varyings. A file "oldshader.on" in the data
+ * folder brings the full programs back (A/B on the phone). */
+static bool gfx_e7_lean(void) {
+#if defined(PLATFORM_E7)
+    static int v = -1;
+    if (v < 0) { FILE* f = fopen("oldshader.on", "r"); v = f == NULL; if (f) fclose(f); }
+    return v != 0 && gfx_uv_shader() && !gfx_rdp_affine && current_filter_mode != FILTER_THREE_POINT;
+#else
+    return false;
+#endif
+}
+/* fog as 4 normalized bytes too: the per-vertex fog value is a byte already */
+static bool gfx_packed_fog(void) { return gfx_packed_colors() && gfx_fog_vertex; }
+int gfx_uv_shader(void) {
+    static int v = -1;
+    if (v < 0) {
+        const char* e = getenv("GE_UVSHADER");
+#if defined(PLATFORM_E7)
+        v = !(e && e[0] == '0');
+#else
+        v = (e && e[0] == '1') ? 1 : 0;
+#endif
+        if (e && e[0] == '2') v = 2;   /* verify: gfx_sp_tri1 also runs the CPU maths and compares */
+    }
+    return v;
+}
+static float gl_uv_params[2][16];
+static struct ShaderProgram* gl_cur_prg;
+void gfx_opengl_set_uv_params(const float p[2][16]) {
+    memcpy(gl_uv_params, p, sizeof(gl_uv_params));
+}
+a83 113
+#if defined(PLATFORM_E7)
+/* E7: client-side vertex arrays. The VideoCore III driver spends a fixed
+ * ~0.35 ms in every glBufferData (a buffer allocation per draw, ~200 draws a
+ * frame in a level: 70-90 ms of a 130-160 ms frame). The vertices always come
+ * from gfx_pc's one static buffer, so the attributes point into it and the
+ * driver copies them at glDrawArrays; no buffer object is bound. */
+static const float *gl_client_base;
+extern "C" { const uint16_t *gfx_e7_idx; size_t gfx_e7_idx_n; }   /* set by gfx_pc.cpp gfx_flush */
+#define GL_ATTRIB_BASE ((const char *)gl_client_base)
+/* (measured on the phone: a 1 MB buffer filled with glBufferSubData per
+ * draw ran a level at ~7 fps against ~11 with client arrays) */
+#else
+#define GL_ATTRIB_BASE ((const char *)0)
+#endif
+
+#if defined(PLATFORM_E7)
+/* The VideoCore III driver charges ~5-10 us for every call, changed or not,
+ * and fast3d re-sent the texture unit, the 2D binding and every attribute's
+ * enable per draw (~1000 calls a frame). Keep what GL already has and skip
+ * the repeats. The touch overlay (e7/qt/main.cpp) draws between
+ * e7GlForeignBegin and e7GlForeignEnd, which put back what it changes from
+ * this record: glGet* and glIsEnabled wait for the driver. */
+static GLenum glc_unit;
+static GLuint glc_bound[8];
+static unsigned glc_attr_on;
+static bool glc_valid;
+static uint32_t glc_ptr[8];      /* what each attribute points at; ~0 = unknown */
+static bool glc_ptr_lost;        /* the current program's attributes must be set again */
+static struct { signed char blend, modulate, depth, mask, poly, poly_off; GLenum func; } glst = { -1, -1, -1, -1, -1, -1, 0 };
+static bool gl_depth_clean;      /* nothing has written depth since its last clear */
+static void glc_revalidate(void) {
+    if (glc_valid) return;
+    glActiveTexture(GL_TEXTURE0); glc_unit = GL_TEXTURE0;
+    for (int i = 0; i < 8; i++) glc_bound[i] = ~0u;
+    for (int i = 0; i < 8; i++) { glDisableVertexAttribArray(i); glc_ptr[i] = ~0u; }
+    glc_attr_on = 0;
+    glc_valid = true;
+}
+static inline void GLS_Cap(signed char& have, GLenum cap, bool on) {
+    if (have == (signed char)on) return;
+    if (on) glEnable(cap); else glDisable(cap);
+    have = on;
+}
+static inline void GLS_DepthMask(bool on) {
+    if (glst.mask != (signed char)on) { glDepthMask(on ? GL_TRUE : GL_FALSE); glst.mask = on; }
+}
+static inline void GLS_DepthFunc(GLenum f) {
+    if (glst.func != f) { glDepthFunc(f); glst.func = f; }
+}
+static inline void GLS_PolyOffset(bool on) {
+    GLS_Cap(glst.poly, GL_POLYGON_OFFSET_FILL, on);
+    if (glst.poly_off != (signed char)on) { glPolygonOffset(on ? -2 : 0, on ? -2 : 0); glst.poly_off = on; }
+}
+static inline void GLS_BlendFunc(bool modulate) {
+    if (glst.modulate == (signed char)modulate) return;
+    if (modulate) glBlendFunc(GL_DST_COLOR, GL_ZERO); else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glst.modulate = modulate;
+}
+/* Draws from outside fast3d: attributes 0 and 1 are on (the others off) and
+ * texture unit 0 is active on entry; blending is on with the usual function,
+ * depth and scissor tests are off. The caller may change the program, the
+ * colour mask (it puts that back itself), unit 0's texture and the two
+ * attributes' pointers. */
+static void e7_draw_held(void);
+static GLuint glc_prog;          /* the program in use; 0 = unknown */
+static int glc_view[8];          /* viewport and scissor GL has; width -1 = unknown */
+extern "C" void e7GlForeignBegin(int w, int h) {
+    e7_draw_held();
+    glc_revalidate();
+    for (int i = 0; i < 8; i++) {
+        const unsigned bit = 1u << i;
+        const bool want = i < 2, on = (glc_attr_on & bit) != 0;
+        if (want && !on) glEnableVertexAttribArray(i);
+        if (!want && on) glDisableVertexAttribArray(i);
+    }
+    glc_attr_on = 3;
+    if (glc_unit != GL_TEXTURE0) { glActiveTexture(GL_TEXTURE0); glc_unit = GL_TEXTURE0; }
+    glDisable(GL_SCISSOR_TEST);   /* on again in gfx_opengl_clear_framebuffer */
+    glViewport(0, 0, w, h);
+    glc_view[2] = -1;
+    if (glst.depth != 0) glDisable(GL_DEPTH_TEST);
+    if (glst.blend != 1) glEnable(GL_BLEND);
+    if (glst.modulate == 1) glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+}
+extern "C" void e7GlForeignEnd(void) {
+    if (glst.depth == 1) glEnable(GL_DEPTH_TEST);
+    if (glst.blend == 0) glDisable(GL_BLEND);
+    if (glst.modulate == 1) glBlendFunc(GL_DST_COLOR, GL_ZERO);
+    glEnable(GL_SCISSOR_TEST);
+    glc_bound[0] = ~0u;
+    glc_ptr[0] = glc_ptr[1] = ~0u;
+    glc_ptr_lost = true;
+    glc_prog = 0;
+}
+static inline void GLC_ActiveTexture(GLenum u) {
+    glc_revalidate();
+    if (u != glc_unit) { glActiveTexture(u); glc_unit = u; }
+}
+static inline void GLC_BindTexture2D(GLuint t) {
+    glc_revalidate();
+    const unsigned i = glc_unit - GL_TEXTURE0;
+    if (i < 8 && glc_bound[i] == t) return;
+    glBindTexture(GL_TEXTURE_2D, t);
+    if (i < 8) glc_bound[i] = t;
+}
+static void glc_forget_texture(GLuint t) {
+    for (int i = 0; i < 8; i++) if (glc_bound[i] == t) glc_bound[i] = ~0u;
+}
+#else
+#define GLC_ActiveTexture(u) glActiveTexture(u)
+#define GLC_BindTexture2D(t) glBindTexture(GL_TEXTURE_2D, t)
+#endif
+
+a87 4
+#if defined(PLATFORM_E7)
+    glc_revalidate();
+    unsigned need = 0;
+#endif
+a88 1
+        const bool packed = prg->attrib_packed[i];
+a89 10
+#if defined(PLATFORM_E7)
+            const unsigned bit = 1u << (prg->attrib_locations[i] & 31);
+            need |= bit;
+            if (!(glc_attr_on & bit)) glEnableVertexAttribArray(prg->attrib_locations[i]);
+            const unsigned loc = (unsigned)prg->attrib_locations[i];
+            const uint32_t key = (uint32_t)pos | (uint32_t)num_floats << 8 | (uint32_t)prg->attrib_sizes[i] << 16 |
+                                 (packed ? 1u << 24 : 0u);
+            if (loc < 8 && glc_ptr[loc] == key) { pos += packed ? 1 : prg->attrib_sizes[i]; continue; }
+            if (loc < 8) glc_ptr[loc] = key;
+#else
+d91 5
+a95 13
+#endif
+            glVertexAttribPointer(prg->attrib_locations[i], prg->attrib_sizes[i],
+                                  packed ? GL_UNSIGNED_BYTE : GL_FLOAT, packed ? GL_TRUE : GL_FALSE,
+                                  num_floats * sizeof(float), (const void*)(GL_ATTRIB_BASE + pos * sizeof(float)));
+        }
+        pos += packed ? 1 : prg->attrib_sizes[i];
+    }
+#if defined(PLATFORM_E7)
+    for (int l = 0; l < 32; l++)
+        if ((glc_attr_on & ~need) & (1u << l)) glDisableVertexAttribArray(l);
+    glc_attr_on = need;
+    glc_ptr_lost = false;
+#endif
+a110 6
+    for (int i = 0; i < 2; i++) {
+        if (prg->tex_size_locations[i] >= 0) {
+            const uint32_t d = gl_tex_dim(gl_tile_tex[i]);
+            glUniform2f(prg->tex_size_locations[i], (float)(d >> 16 ? d >> 16 : 1), (float)(d & 0xffff ? d & 0xffff : 1));
+        }
+    }
+a113 3
+#if defined(PLATFORM_E7)
+    return;   /* set_attribs disables only what the next program does not use */
+#endif
+a124 4
+    gl_cur_prg = new_prg;
+#if defined(PLATFORM_E7)
+    return;   /* e7_apply, when something is drawn with it */
+#endif
+a239 20
+/* the values (a - b) * c + d can take (gfx_e7_lean): textures, colours and
+ * noise are in 0..1, "combined" is what the first cycle gave */
+struct CombRange { float lo, hi; };
+static CombRange comb_range(const uint8_t k[4], CombRange combined) {
+    CombRange r[4];
+    for (int i = 0; i < 4; i++) {
+        r[i] = k[i] == SHADER_0 ? CombRange{ 0, 0 } : k[i] == SHADER_1 ? CombRange{ 1, 1 } :
+               k[i] == SHADER_COMBINED ? combined : CombRange{ 0, 1 };
+    }
+    const CombRange a = r[0], b = r[1], c = r[2], d = r[3];
+    if (k[1] == k[3] && c.lo >= 0 && c.hi <= 1) {   /* a blend of a and b */
+        return { min(a.lo, b.lo), max(a.hi, b.hi) };
+    }
+    const float x = a.lo - b.hi, y = a.hi - b.lo;
+    const float p[4] = { x * c.lo, x * c.hi, y * c.lo, y * c.hi };
+    float lo = p[0], hi = p[0];
+    for (int i = 1; i < 4; i++) { lo = min(lo, p[i]); hi = max(hi, p[i]); }
+    return { lo + d.lo, hi + d.hi };
+}
+
+d244 1
+a244 1
+    char vs_buf[4096];   /* D573: room for the gfx_uv_shader code */
+a248 1
+    const bool lean = gfx_e7_lean();
+d254 1
+a254 3
+    if (gl_es2) {
+        append_line(vs_buf, &vs_len, "precision highp float;");   /* positions: keep the vertex stage exact */
+    } else if (gl_es) {
+a272 3
+            if (gfx_uv_shader()) {
+                vs_len += sprintf(vs_buf + vs_len, "uniform vec4 uUV%d[4];\n", i);
+            }
+d274 1
+a274 5
+                if (lean) {
+                    /* the fragment shader has the limits as a uniform */
+                } else if (cc_features.clamp[i][j] && gfx_uv_shader()) {
+                    vs_len += sprintf(vs_buf + vs_len, "OUTPUT float vTexClamp%s%d;\n", j == 0 ? "S" : "T", i);
+                } else if (cc_features.clamp[i][j]) {
+d292 1
+a292 1
+        num_floats += gfx_packed_fog() ? 1 : 4;
+d298 1
+a298 1
+        num_floats += gfx_packed_colors() ? 1 : 4;
+d304 1
+a304 1
+        num_floats += gfx_packed_colors() ? 1 : (cc_features.opt_alpha ? 4 : 3);
+d309 1
+a309 24
+        if (cc_features.used_textures[i] && gfx_uv_shader()) {
+            /* the CPU code of gfx_sp_tri1, term for term (see gfx_uv_shader) */
+            vs_len += sprintf(vs_buf + vs_len,
+                "    vec2 uv%d = aTexCoord%d * uUV%d[0].xy - uUV%d[0].zw;\n"
+                "    if (uUV%d[1].x > 0.0) {\n"
+                "        uv%d.x = mod(uv%d.x, uUV%d[1].x) + uUV%d[1].z;\n"
+                "        if (uUV%d[2].x > 0.0 && uv%d.x > uUV%d[2].x) uv%d.x = uUV%d[2].x - 0.5;\n"
+                "    }\n"
+                "    if (uUV%d[1].y > 0.0) {\n"
+                "        uv%d.y = mod(uv%d.y, uUV%d[1].y) + uUV%d[1].w;\n"
+                "        if (uUV%d[2].y > 0.0 && uv%d.y > uUV%d[2].y) uv%d.y = uUV%d[2].y - 0.5;\n"
+                "    }\n"
+                "    vTexCoord%d = (uv%d * uUV%d[2].z + uUV%d[2].w) / uUV%d[3].xy;\n",
+                i, i, i, i,
+                i, i, i, i, i, i, i, i, i, i,
+                i, i, i, i, i, i, i, i, i, i,
+                i, i, i, i, i);
+            for (int j = 0; j < 2 && !lean; j++) {
+                if (cc_features.clamp[i][j]) {
+                    vs_len += sprintf(vs_buf + vs_len, "    vTexClamp%s%d = uUV%d[3].%s;\n", j == 0 ? "S" : "T", i, i,
+                                      j == 0 ? "z" : "w");
+                }
+            }
+        } else if (cc_features.used_textures[i]) {
+d332 1
+a332 1
+        append_line(vs_buf, &vs_len, gl_es2 ? "    gl_Position.z *= 0.3;" : "    gl_Position.z *= 0.3f;");
+d364 1
+a364 4
+            if (lean && (cc_features.clamp[i][0] || cc_features.clamp[i][1])) {
+                fs_len += sprintf(fs_buf + fs_len, "uniform vec4 uCl%d;\n", i);
+            }
+            for (int j = 0; j < 2 && !lean; j++) {
+a380 5
+    for (int i = 0; i < 2 && gl_es2; i++) {
+        if (cc_features.used_textures[i]) {
+            fs_len += sprintf(fs_buf + fs_len, "uniform vec2 uTexSize%d;\n", i);
+        }
+    }
+a391 4
+    bool noise = !lean || cc_features.opt_noise;
+    for (int c = 0; c < 2; c++) for (int a = 0; a < 2; a++) for (int k = 0; k < 4; k++)
+        if (cc_features.c[c][a][k] == SHADER_NOISE) noise = true;
+    if (noise) {
+a398 1
+    }
+d423 1
+a423 6
+        if (gl_es2) {   /* GLSL ES 1.00: no integer & or >> */
+            append_line(fs_buf, &fs_len, "        float fi = float(i);");
+            append_line(fs_buf, &fs_len, "        vec2 xy = vec2(mod(fi, 4.0), floor(fi / 4.0));");
+        } else {
+            append_line(fs_buf, &fs_len, "        vec2 xy = vec2(float(i & 3), float(i >> 2));");
+        }
+d459 1
+a459 2
+        /* perspective-correct (E7): never outside its vertices' range */
+        fs_len += sprintf(fs_buf + fs_len, lean ? "    vec%d cInput%d = vInput%d;\n" : "    vec%d cInput%d = clamp(vInput%d, 0.0, 1.0);\n",
+d467 1
+a467 20
+            if (lean) {   /* uCl = low s, low t, high s, high t */
+                if (s && t)
+                    fs_len += sprintf(fs_buf + fs_len, "    vec2 vTexCoordAdj%d = clamp(vTexCoord%d, uCl%d.xy, uCl%d.zw);\n", i, i, i, i);
+                else if (s)
+                    fs_len += sprintf(fs_buf + fs_len, "    vec2 vTexCoordAdj%d = vec2(clamp(vTexCoord%d.x, uCl%d.x, uCl%d.z), vTexCoord%d.y);\n", i, i, i, i, i);
+                else if (t)
+                    fs_len += sprintf(fs_buf + fs_len, "    vec2 vTexCoordAdj%d = vec2(vTexCoord%d.x, clamp(vTexCoord%d.y, uCl%d.y, uCl%d.w));\n", i, i, i, i, i);
+                const char* at = (s || t) ? "Adj" : "";
+                if (cc_features.opt_blur)
+                    fs_len += sprintf(fs_buf + fs_len, "    vec4 texVal%d = hookTexture2D(uTex%d, vTexCoord%s%d, uTexSize%d);\n", i, i, at, i, i);
+                else
+                    fs_len += sprintf(fs_buf + fs_len, "    vec4 texVal%d = SAMPLE_TEX(uTex%d, vTexCoord%s%d);\n", i, i, at, i);
+                continue;
+            }
+
+            if (gl_es2) {
+                fs_len += sprintf(fs_buf + fs_len, "    vec2 texSize%d = uTexSize%d;\n", i, i);
+            } else {
+                fs_len += sprintf(fs_buf + fs_len, "    vec2 texSize%d = vec2(textureSize(uTex%d, 0));\n", i, i);
+            }
+a497 1
+    CombRange range = { 0, 0 };
+d515 1
+a515 8
+        const CombRange prev = range;
+        range = comb_range(cc_features.c[c][0], prev);
+        if (cc_features.opt_alpha) {
+            const CombRange ra = comb_range(cc_features.c[c][1], prev);
+            range.lo = min(range.lo, ra.lo);
+            range.hi = max(range.hi, ra.hi);
+        }
+        if (c == 0 && !(lean && range.lo > -1.01f && range.hi < 1.01f)) {
+a516 1
+            range.lo = -1.01f; range.hi = 1.01f;
+d520 2
+a521 7
+    if (!(lean && range.lo > -0.51f && range.hi < 1.51f)) {
+        append_line(fs_buf, &fs_len, "    texel = WRAP(texel, -0.51, 1.51);");
+        range.lo = -0.51f; range.hi = 1.51f;
+    }
+    if (!(lean && range.lo >= 0.0f && range.hi <= 1.0f)) {
+        append_line(fs_buf, &fs_len, "    texel = clamp(texel, 0.0, 1.0);");
+    }
+a625 13
+#if defined(PLATFORM_E7)
+    /* the same slot for the same attribute in every program: a program switch
+     * then only sets the pointers that differ */
+    glBindAttribLocation(shader_program, 0, "aVtxPos");
+    if (cc_features.used_textures[0]) glBindAttribLocation(shader_program, 1, "aTexCoord0");
+    if (cc_features.used_textures[1]) glBindAttribLocation(shader_program, 2, "aTexCoord1");
+    if (cc_features.opt_fog) glBindAttribLocation(shader_program, 3, "aFog");
+    for (int i = 0; i < cc_features.num_inputs && i < 4; i++) {
+        char name[16];
+        sprintf(name, "aInput%d", i + 1);
+        glBindAttribLocation(shader_program, 4 + i, name);
+    }
+#endif
+a635 1
+    memset(prg->attrib_packed, 0, sizeof(prg->attrib_packed));
+d649 1
+a649 1
+                if (cc_features.clamp[i][j] && !gfx_uv_shader()) {
+a661 1
+        prg->attrib_packed[cnt] = gfx_packed_fog();
+a667 1
+        prg->attrib_packed[cnt] = gfx_packed_colors() != 0;
+a675 1
+        prg->attrib_packed[cnt] = gfx_packed_colors() != 0;
+a686 3
+#if defined(PLATFORM_E7)
+    glc_prog = 0;
+#endif
+a694 2
+        prg->tex1_location = sampler_location;
+        prg->tex1_unit = 1;
+a700 8
+    prg->tex_size_locations[0] = gl_es2 ? glGetUniformLocation(shader_program, "uTexSize0") : -1;
+    prg->tex_size_locations[1] = gl_es2 ? glGetUniformLocation(shader_program, "uTexSize1") : -1;
+    prg->uv_locations[0] = gfx_uv_shader() ? glGetUniformLocation(shader_program, "uUV0") : -1;
+    prg->uv_locations[1] = gfx_uv_shader() ? glGetUniformLocation(shader_program, "uUV1") : -1;
+    prg->clamp_locations[0] = lean ? glGetUniformLocation(shader_program, "uCl0") : -1;
+    prg->clamp_locations[1] = lean ? glGetUniformLocation(shader_program, "uCl1") : -1;
+    memset(prg->uv_vals, 0xff, sizeof(prg->uv_vals));   /* NaN: the first draw uploads */
+    memset(prg->cl_vals, 0xff, sizeof(prg->cl_vals));
+a719 5
+#if defined(PLATFORM_E7)
+    e7_draw_held();
+    glc_prog = 0;
+    gl_cur_prg = NULL;
+#endif
+a732 3
+#if defined(PLATFORM_E7)
+    e7_draw_held();
+#endif
+a733 3
+#if defined(PLATFORM_E7)
+    glc_forget_texture(texID);
+#endif
+d737 2
+a738 7
+#if defined(PLATFORM_E7)
+    if (tile < 0 || tile >= 2)   /* else bound when drawn with (e7_apply) or changed (e7_bind_tile) */
+#endif
+    {
+        GLC_ActiveTexture(GL_TEXTURE0 + tile);
+        GLC_BindTexture2D(texture_id);
+    }
+a740 4
+    if (tile >= 0 && tile < 2) {
+        gl_tile_tex[tile] = texture_id;
+        gl_active_tile = tile;
+    }
+a742 10
+#if defined(PLATFORM_E7)
+/* the tile's texture is about to change: draw what is held with it, bind it */
+static bool e7_held_uses(GLuint tex);
+static void e7_bind_tile(int tile) {
+    if (e7_held_uses(gl_tile_tex[tile])) e7_draw_held();
+    GLC_ActiveTexture(GL_TEXTURE0 + tile);
+    GLC_BindTexture2D(gl_tile_tex[tile]);
+}
+#endif
+
+a775 43
+#if defined(PLATFORM_E7)
+    e7_bind_tile(gl_active_tile);
+#endif
+    {
+        const GLuint id = gl_tile_tex[gl_active_tile];
+        if (id >= gl_tex_dims.size()) gl_tex_dims.resize(id + 64, 0);
+        gl_tex_dims[id] = (width << 16) | (height & 0xffff);
+    }
+    if (gl_es2) {
+#if defined(PLATFORM_E7)
+        /* A 16-bit N64 texture (RGBA16, or CI with an RGBA16 palette) is
+         * exact in 5551: half the texture memory and bandwidth. Not when its
+         * mips would average the alpha, and only if every texel is exact. */
+        {
+            static uint8_t five[256];   /* 1 + the 5-bit value that expands to this byte, 0 = none */
+            static bool ready;
+            if (!ready) {
+                for (int i = 0; i < 32; i++) five[(i * 0xFF) / 0x1F] = (uint8_t)(i + 1);
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                ready = true;
+            }
+            const size_t n = (size_t)width * height;
+            const bool mips = gen_mipmaps && gl_dim_pot(width) && gl_dim_pot(height);
+            static std::vector<uint16_t> px;
+            px.resize(n);
+            size_t i = 0;
+            for (; i < n; i++) {
+                const uint8_t* p = rgba32_buf + 4 * i;
+                const unsigned r = five[p[0]], g = five[p[1]], b = five[p[2]];
+                if (!r || !g || !b || !(p[3] == 255 || (p[3] == 0 && !mips))) break;
+                px[i] = (uint16_t)((r - 1) << 11 | (g - 1) << 6 | (b - 1) << 1 | (p[3] ? 1 : 0));
+            }
+            if (i == n && n) {
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_SHORT_5_5_5_1, px.data());
+                if (mips) glGenerateMipmap(GL_TEXTURE_2D);
+                return;
+            }
+        }
+#endif
+        /* GLES2: internalformat == format; NPOT textures can't be mipmapped */
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba32_buf);
+        if (!gl_dim_pot(width) || !gl_dim_pot(height)) return;
+    } else
+a815 3
+    /* GLES2: an NPOT texture has no mips and must clamp, or it samples black */
+    const bool es2_npot = gl_es2 && tile >= 0 && tile < 2 && gl_tex_npot(gl_tile_tex[tile]);
+    if (es2_npot) mipmaps = false;
+d821 1
+a821 4
+#if defined(PLATFORM_E7)
+    if (tile >= 0 && tile < 2) e7_bind_tile(tile); else
+#endif
+    GLC_ActiveTexture(GL_TEXTURE0 + tile);
+a833 1
+    if (!gl_es2)
+d841 2
+a842 2
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, es2_npot ? GL_CLAMP_TO_EDGE : gfx_cm_to_opengl(cms));
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, es2_npot ? GL_CLAMP_TO_EDGE : gfx_cm_to_opengl(cmt));
+a844 16
+#if defined(PLATFORM_E7)
+/* What a draw is made with. The setters only fill in e7_st; e7_apply sends the
+ * difference to GL when something is drawn. */
+struct DrawState {
+    struct ShaderProgram* prg;
+    GLuint tex[2];           /* 0 where the program reads none */
+    int view[8];             /* viewport, scissor */
+    uint16_t zmode;
+    uint8_t depth, blend, modulate, pad[3];
+    float uv[2][16];         /* 0 where the program reads none */
+    bool plain_uv;           /* uv is the same as in every other draw with this set */
+    float cl[2][4];          /* uCl: half a texel in from the low edge; the tile's limit */
+};
+static struct DrawState e7_st;
+#endif
+
+a845 21
+#if defined(PLATFORM_E7)   /* sent when something is drawn with it (e7_apply) */
+    e7_st.depth = depth_test | depth_update << 1 | depth_compare << 2 | depth_source_prim << 3;
+    e7_st.zmode = zmode;
+    if (depth_test) current_depth_mask = depth_update;
+}
+static void e7_send_depth(bool depth_test, bool depth_update, bool depth_compare, bool depth_source_prim, uint16_t zmode) {
+    GLS_Cap(glst.depth, GL_DEPTH_TEST, depth_test);
+    if (!depth_test) return;
+    GLS_DepthMask(depth_update);
+    if (!depth_compare) {
+        GLS_DepthFunc(GL_ALWAYS);
+        GLS_PolyOffset(false);
+    } else if (zmode == ZMODE_INTER || zmode == ZMODE_DEC) {
+        GLS_DepthFunc(GL_LEQUAL);
+        GLS_PolyOffset(zmode == ZMODE_DEC);
+    } else {
+        GLS_DepthFunc(depth_source_prim ? GL_LEQUAL : GL_LESS);
+        GLS_PolyOffset(false);
+    }
+    return;
+#endif
+a893 3
+#if defined(PLATFORM_E7)
+#include "../../e7/e7_diag.h"
+#endif
+a894 4
+#if defined(PLATFORM_E7)
+    { const int r[4] = { x, y, width, height }; memcpy(&e7_st.view[0], r, sizeof(r)); }
+    return;
+#endif
+a898 4
+#if defined(PLATFORM_E7)
+    { const int r[4] = { x, y, width, height }; memcpy(&e7_st.view[4], r, sizeof(r)); }
+    return;
+#endif
+a902 5
+#if defined(PLATFORM_E7)
+    e7_st.blend = use_alpha;
+    e7_st.modulate = modulate;
+    return;
+#endif
+a914 376
+#if defined(PLATFORM_E7)
+/* E7: fewer, larger draws. A draw call costs ~0.2 ms on the phone whatever is
+ * in it (perf.log of 4.7.16: 120-190 draws a frame, 25-37 of its 45-65 ms),
+ * and the display list switches texture every ~10 triangles. So draws are held
+ * here, and one with the same state as an earlier one joins it if it may pass
+ * everything in between: two draws may swap when they cover different parts of
+ * the screen, or when both are solid and test and write depth (the picture is
+ * then the same, except where surfaces lie at exactly the same depth). Clears,
+ * changes to a held texture and the end of the frame draw what is held.
+ * "nobatch.on" in the data folder draws each at once (A/B on the phone). */
+struct HeldPart { uint32_t v, i; uint16_t nv, ni; int next; };   /* offsets into held_v / held_i */
+struct HeldDraw { struct DrawState st; int first, last; unsigned nv, ni; };
+enum { HELD_V = 96 * 1024, HELD_I = 12 * 1024, HELD_DRAWS = 192, HELD_PARTS = 512, OUT_V = 32 * 1024, OUT_I = 6 * 1024 };
+static float held_v[HELD_V];
+static uint16_t held_i[HELD_I];
+static struct HeldDraw held[HELD_DRAWS];
+static struct HeldPart held_part[HELD_PARTS];
+static int held_n, held_np;
+/* what the search for a place reads, 32 bytes a draw and in drawing order */
+static struct HeldKey { uint32_t hash; const void* prg; uint32_t view; uint16_t tex; uint8_t mode, solid; short box[4]; uint32_t pad[2]; } held_key[HELD_DRAWS] __attribute__((aligned(32)));
+static uint8_t held_order[HELD_DRAWS];   /* the order they are drawn in: by program where that is free */
+static uint32_t held_nv, held_ni;
+static float out_v[OUT_V];      /* every draw's vertices go through here: the pointers stay the same */
+static uint16_t out_i[OUT_I];
+static uint16_t all_i[HELD_I];
+int e7_batch_on = -1;
+/* 1: what is held goes to the driver as one vertex and one index buffer. With
+ * client arrays the driver copies (and looks through) the arrays of each draw. */
+static int e7_buffers = 1;
+static GLuint e7_buf[3][2];
+static const float* e7_base = out_v;
+
+/* what a draw can touch: its vertices' box; everything if one is not in front */
+static void e7_box(float* b, const float* v, unsigned nv, unsigned nf) {
+    b[0] = b[1] = 9.f;
+    b[2] = b[3] = -9.f;
+    for (; nv > 0; nv--, v += nf) {
+        if (!(v[3] > 0.001f)) { b[0] = b[1] = -1.f; b[2] = b[3] = 1.f; return; }
+        const float iw = 1.0f / v[3], x = v[0] * iw, y = v[1] * iw;
+        if (x < b[0]) b[0] = x;
+        if (x > b[2]) b[2] = x;
+        if (y < b[1]) b[1] = y;
+        if (y > b[3]) b[3] = y;
+    }
+    for (int i = 0; i < 2; i++) {   /* a pixel and a half of room; nothing is drawn outside */
+        const float room = 3.0f / 360.0f;
+        b[i] = max(b[i] - room, -1.f);
+        b[i + 2] = min(b[i + 2] + room, 1.f);
+    }
+}
+static unsigned st_calls, st_groups, st_in;   /* e7BatchReport */
+static unsigned tune_in, tune_tri;            /* e7TuneFrame, this frame */
+extern "C" void e7fe_perf_line(const char* s);
+
+static void e7_apply(const struct DrawState& s) {
+    struct ShaderProgram* prg = s.prg;
+    int v[8];
+    memcpy(v, s.view, sizeof(v));
+    if (e7TestMode == 2)
+        for (int i = 0; i < 8; i++) v[i] = (i & 3) < 2 ? v[i] >> 3 : max(v[i] >> 3, 1);
+    if (memcmp(&v[0], &glc_view[0], 16) != 0) { glViewport(v[0], v[1], v[2], v[3]); memcpy(&glc_view[0], &v[0], 16); }
+    if (memcmp(&v[4], &glc_view[4], 16) != 0) { glScissor(v[4], v[5], v[6], v[7]); memcpy(&glc_view[4], &v[4], 16); }
+    e7_send_depth(s.depth & 1, s.depth & 2, s.depth & 4, s.depth & 8, s.zmode);
+    GLS_Cap(glst.blend, GL_BLEND, s.blend);
+    if (s.blend) GLS_BlendFunc(s.modulate);
+    const bool shared = !s.tex[1] && prg->used_textures[0] && prg->used_textures[1];   /* both read unit 0 */
+    for (int i = 0; i < 2; i++) {
+        if (!prg->used_textures[i] || !s.tex[i] || glc_bound[i] == s.tex[i]) continue;
+        GLC_ActiveTexture(GL_TEXTURE0 + i);
+        GLC_BindTexture2D(s.tex[i]);
+    }
+    const bool switched = glc_prog != prg->opengl_program_id;
+    if (switched) { glUseProgram(prg->opengl_program_id); glc_prog = prg->opengl_program_id; }
+    if (gl_client_base != e7_base) {
+        gl_client_base = e7_base;
+        for (int i = 0; i < 8; i++) glc_ptr[i] = ~0u;
+        glc_ptr_lost = true;
+    }
+    if (switched || glc_ptr_lost) gfx_opengl_vertex_array_set_attribs(prg);
+    if (switched) gfx_opengl_set_uniforms(prg);
+    if (prg->used_textures[1] && prg->tex1_unit != !shared) { prg->tex1_unit = !shared; glUniform1i(prg->tex1_location, !shared); }
+    for (int i = 0; i < 2; i++) {   /* D573: the UV terms (gfx_uv_shader) */
+        if (!(s.plain_uv && prg->plain_uv) && prg->uv_locations[i] >= 0 && memcmp(prg->uv_vals[i], s.uv[i], sizeof(s.uv[i])) != 0) {
+            glUniform4fv(prg->uv_locations[i], 4, s.uv[i]);
+            memcpy(prg->uv_vals[i], s.uv[i], sizeof(s.uv[i]));
+        }
+        if (prg->clamp_locations[i] >= 0 && memcmp(prg->cl_vals[i], s.cl[i], sizeof(s.cl[i])) != 0) {
+            glUniform4fv(prg->clamp_locations[i], 1, s.cl[i]);
+            memcpy(prg->cl_vals[i], s.cl[i], sizeof(s.cl[i]));
+        }
+    }
+    prg->plain_uv = s.plain_uv;
+    if ((s.depth & 3) == 3) gl_depth_clean = false;
+}
+
+static bool e7_held_uses(GLuint tex) {
+    for (int k = 0; k < held_n; k++)
+        if (held[k].st.tex[0] == tex || held[k].st.tex[1] == tex) return true;
+    return false;
+}
+
+static void e7_draw_buffers(void) {
+    static int turn;
+    if (!e7_buf[0][0]) glGenBuffers(6, &e7_buf[0][0]);
+    static unsigned first[HELD_DRAWS];
+    unsigned ni = 0;
+    for (int k = 0; k < held_n; k++) {
+        const struct HeldDraw& d = held[held_order[k]];
+        const unsigned nf = d.st.prg->num_floats;
+        first[k] = ni;
+        for (int p = d.first; p >= 0; p = held_part[p].next) {
+            const struct HeldPart& h = held_part[p];
+            const uint16_t* src = held_i + h.i;
+            const unsigned at = h.v / nf;   /* parts start at a multiple of their vertex size */
+            for (unsigned i = 0; i < h.ni; i++) all_i[ni + i] = (uint16_t)(src[i] + at);
+            ni += h.ni;
+        }
+    }
+    turn = (turn + 1) % 3;              /* not one the GPU may still be reading */
+    glBindBuffer(GL_ARRAY_BUFFER, e7_buf[turn][0]);
+    glBufferData(GL_ARRAY_BUFFER, held_nv * sizeof(float), held_v, GL_STREAM_DRAW);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, e7_buf[turn][1]);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, ni * sizeof(uint16_t), all_i, GL_STREAM_DRAW);
+    e7_base = NULL;
+    gl_client_base = out_v;             /* another buffer: the pointers must be set again */
+    for (int k = 0; k < held_n; k++) {
+        const struct HeldDraw& d = held[held_order[k]];
+        e7_apply(d.st);
+        st_calls++;
+        if (e7TestMode != 3)
+            glDrawElements(GL_TRIANGLES, (GLsizei)d.ni, GL_UNSIGNED_SHORT, (const char*)0 + first[k] * sizeof(uint16_t));
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    e7_base = out_v;
+    held_n = held_np = 0;
+    held_nv = held_ni = 0;
+}
+static void e7_draw_held(void) {
+    if (!held_n) return;
+    st_groups++;
+    if (e7_buffers && held_n > 3) { e7_draw_buffers(); return; }
+    for (int k = 0; k < held_n; k++) {
+        const struct HeldDraw& d = held[held_order[k]];
+        const unsigned nf = d.st.prg->num_floats;
+        unsigned nv = 0, ni = 0;
+        for (int p = d.first; p >= 0; p = held_part[p].next) {
+            const struct HeldPart& h = held_part[p];
+            memcpy(out_v + nv * nf, held_v + h.v, h.nv * nf * sizeof(float));
+            const uint16_t* src = held_i + h.i;
+            for (unsigned i = 0; i < h.ni; i++) out_i[ni + i] = (uint16_t)(src[i] + nv);
+            nv += h.nv;
+            ni += h.ni;
+        }
+        e7_apply(d.st);
+        st_calls++;
+        if (e7TestMode != 3) glDrawElements(GL_TRIANGLES, (GLsizei)ni, GL_UNSIGNED_SHORT, out_i);
+    }
+    held_n = held_np = 0;
+    held_nv = held_ni = 0;
+}
+
+static void e7_limits(const struct ShaderProgram* prg, int i) {
+    const float* q = e7_st.uv[i];
+    float* cl = e7_st.cl[i];
+    if (!prg->used_textures[i] || prg->clamp_locations[i] < 0) { cl[0] = cl[1] = cl[2] = cl[3] = 0; return; }
+    cl[0] = 0.5f / max(q[12], 1.0f); cl[1] = 0.5f / max(q[13], 1.0f); cl[2] = q[14]; cl[3] = q[15];
+}
+static inline float e7_floor(float x) { const int i = (int)x; return (float)(x < (float)i ? i - 1 : i); }
+/* The driver takes 5-10 us for each call, and uUV changed with every texture:
+ * do the vertex shader's sum here, so that uUV stays the same (it then
+ * multiplies by one). A program that reads one texture twice binds it once. */
+static void e7_finish_uv(float* v, unsigned nv, unsigned nf) {
+    const struct ShaderProgram* prg = e7_st.prg;
+    static const float same[16] = { 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0 };
+    const bool two = prg->used_textures[0] && prg->used_textures[1];
+    const bool twice = two && e7_st.tex[0] == e7_st.tex[1] && memcmp(e7_st.uv[0], e7_st.uv[1], sizeof(e7_st.uv[0])) == 0;
+    unsigned o = 4;
+    for (int t = 0; t < 2; t++) {
+        if (!prg->used_textures[t] || prg->uv_locations[t] < 0) continue;
+        float* p = v + o;
+        o += 2;
+        if (t && twice) {
+            for (unsigned i = 0; i < nv; i++, p += nf) { p[0] = p[-2]; p[1] = p[-1]; }
+        } else {
+            const float* q = e7_st.uv[t];
+            const float iw = 1.0f / q[12], ih = 1.0f / q[13];
+            if (q[4] > 0 || q[5] > 0) {
+                for (unsigned i = 0; i < nv; i++, p += nf)
+                    for (int k = 0; k < 2; k++) {
+                        float x = p[k] * q[k] - q[2 + k];
+                        const float m = q[4 + k];
+                        if (m > 0) {
+                            x = x - m * e7_floor(x / m) + q[6 + k];
+                            if (q[8 + k] > 0 && x > q[8 + k]) x = q[8 + k] - 0.5f;
+                        }
+                        p[k] = (x * q[10] + q[11]) * (k ? ih : iw);
+                    }
+            } else {
+                const float ax = q[0] * q[10] * iw, ay = q[1] * q[10] * ih;
+                const float bx = (q[11] - q[2] * q[10]) * iw, by = (q[11] - q[3] * q[10]) * ih;
+                for (unsigned i = 0; i < nv; i++, p += nf) { p[0] = p[0] * ax + bx; p[1] = p[1] * ay + by; }
+            }
+        }
+    }
+    for (int t = 0; t < 2; t++)
+        if (prg->used_textures[t] && prg->uv_locations[t] >= 0) memcpy(e7_st.uv[t], same, sizeof(same));
+    if (twice && memcmp(e7_st.cl[0], e7_st.cl[1], sizeof(e7_st.cl[0])) == 0) e7_st.tex[1] = 0;
+}
+extern "C" int g_StageNum;
+
+static void gfx_opengl_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t buf_vbo_num_tris) {
+    struct ShaderProgram* prg = gl_cur_prg;
+    const size_t ni = gfx_e7_idx_n;
+    gfx_e7_idx_n = 0;
+    if (prg == NULL) return;
+    if (e7_batch_on < 0) { FILE* f = fopen("nobatch.on", "r"); e7_batch_on = f == NULL; if (f) fclose(f); }
+    st_in++;
+    tune_in++;
+    tune_tri += buf_vbo_num_tris;
+    e7_st.prg = prg;
+    e7_st.plain_uv = false;
+    for (int i = 0; i < 2; i++) {
+        const bool used = prg->used_textures[i];
+        e7_st.tex[i] = used ? gl_tile_tex[i] : 0;
+        if (used) memcpy(e7_st.uv[i], gl_uv_params[i], sizeof(e7_st.uv[i]));
+        else memset(e7_st.uv[i], 0, sizeof(e7_st.uv[i]));
+        e7_limits(prg, i);
+    }
+    const unsigned nf = prg->num_floats, nv = buf_vbo_len / nf;
+    const bool own_uniforms = prg->frame_count_location >= 0 || prg->noise_scale_location >= 0 ||
+        prg->three_point_filter_locations[0] >= 0 || prg->three_point_filter_locations[1] >= 0 ||
+        prg->tex_size_locations[0] >= 0 || prg->tex_size_locations[1] >= 0;
+    const bool solid = !e7_st.blend && e7_st.depth == 7 && e7_st.zmode != ZMODE_INTER && e7_st.zmode != ZMODE_DEC;
+    if (e7_batch_on && ni && !own_uniforms && buf_vbo_len <= OUT_V && ni <= OUT_I) {
+        if (held_nv + nf + buf_vbo_len > HELD_V || held_ni + ni > HELD_I || held_np == HELD_PARTS || held_n == HELD_DRAWS)
+            e7_draw_held();
+        e7_finish_uv(buf_vbo, nv, nf);
+        e7_st.plain_uv = true;
+        uint32_t view = 0, hash = 0;
+        for (int i = 0; i < 4; i++) view = view * 31 + (uint32_t)e7_st.view[i];
+        /* uUV is the same for all that are held (e7_finish_uv) */
+        for (const uint32_t* w = (const uint32_t*)&e7_st; w < (const uint32_t*)&e7_st.uv; w++) hash = hash * 31 + *w;
+        for (int i = 0; i < 8; i++) { uint32_t w; memcpy(&w, &e7_st.cl[0][0] + i, 4); hash = hash * 31 + w; }
+        float box[4];
+        e7_box(box, buf_vbo, nv, nf);
+        struct HeldKey key = HeldKey();
+        key.hash = hash; key.prg = prg; key.view = view; key.tex = (uint16_t)e7_st.tex[0];
+        key.mode = e7_st.depth << 1 | e7_st.blend; key.solid = solid;
+        for (int i = 0; i < 4; i++) key.box[i] = (short)(box[i] * 8192.f + (i < 2 ? -1.f : 1.f));
+        int k = held_n - 1, at = held_n, score = 0;   /* at: where a draw of its own goes */
+        for (; k >= 0; k--) {
+            const struct HeldKey& d = held_key[k];
+            if (d.hash == hash) {
+                const struct HeldDraw& h = held[held_order[k]];
+                if ((h.nv + nv) * nf <= OUT_V && h.ni + ni <= OUT_I && memcmp(&h.st, &e7_st, sizeof(e7_st)) == 0) break;
+            }
+            if (score < 4 && d.prg == prg) {   /* next to one of the same program, better also of the same texture */
+                const int sc = d.tex == key.tex ? 4 : d.mode == key.mode ? 2 : 1;
+                if (sc > score) { score = sc; at = k + 1; }
+            }
+            if (d.solid && solid) continue;
+            /* they may swap only if they do not touch; boxes of different viewports do not compare */
+            if (d.view != view || !(d.box[2] <= key.box[0] || key.box[2] <= d.box[0] || d.box[3] <= key.box[1] || key.box[3] <= d.box[1])) { k = -1; break; }
+        }
+        held_nv = (held_nv + nf - 1) / nf * nf;
+        const int p = held_np++;
+        const struct HeldPart part = { held_nv, held_ni, (uint16_t)nv, (uint16_t)ni, -1 };
+        held_part[p] = part;
+        memcpy(held_v + held_nv, buf_vbo, buf_vbo_len * sizeof(float));
+        memcpy(held_i + held_ni, gfx_e7_idx, ni * sizeof(uint16_t));
+        held_nv += buf_vbo_len;
+        held_ni += ni;
+        if (k < 0) {
+            memmove(held_order + at + 1, held_order + at, held_n - at);
+            held_order[at] = (uint8_t)held_n;
+            memmove(held_key + at + 1, held_key + at, (held_n - at) * sizeof(held_key[0]));
+            held_key[at] = key;
+            struct HeldDraw& d = held[held_n++];
+            d.st = e7_st;
+            d.first = d.last = p;
+            d.nv = nv;
+            d.ni = ni;
+        } else {
+            struct HeldDraw& d = held[held_order[k]];
+            held_part[d.last].next = p;
+            d.last = p;
+            d.nv += nv;
+            d.ni += ni;
+            short* b = held_key[k].box;
+            for (int i = 0; i < 2; i++) { b[i] = min(b[i], key.box[i]); b[i + 2] = max(b[i + 2], key.box[i + 2]); }
+        }
+        if ((e7_st.depth & 3) == 3) gl_depth_clean = false;
+        return;
+    }
+    e7_draw_held();
+    if (own_uniforms) glc_prog = 0;   /* they follow the texture: send them again */
+    for (size_t done = 0; done < buf_vbo_len || done == 0;) {   /* once, unless it is larger than out_v */
+        const float* v = buf_vbo;
+        size_t len = buf_vbo_len;
+        if (!ni && len > OUT_V) {
+            len = min(buf_vbo_len - done, (size_t)(OUT_V / (3 * nf) * (3 * nf)));
+            v = buf_vbo + done;
+        }
+        if (len > OUT_V) {          /* indexed and too large: straight from gfx_pc's buffer */
+            e7_apply(e7_st);
+            gl_client_base = buf_vbo;
+            for (int i = 0; i < 8; i++) glc_ptr[i] = ~0u;
+            gfx_opengl_vertex_array_set_attribs(prg);
+        } else {
+            memcpy(out_v, v, len * sizeof(float));
+            e7_apply(e7_st);
+        }
+        st_calls++;
+        if (e7TestMode != 3) {
+            if (ni) glDrawElements(GL_TRIANGLES, (GLsizei)ni, GL_UNSIGNED_SHORT, gfx_e7_idx);
+            else glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(len / nf));
+        }
+        done += len;
+    }
+}
+
+/* per frame: draws asked for, draw calls made, times the held ones went out */
+/* "waytest.on": compares the ways to draw in a level, 20 frames each in turn,
+ * nine times round, then keeps the cheapest for the rest of the run. Cost = drawing time
+ * over the load of the frames (draws and triangles, weights from the 4.7.17
+ * phone log), as the scene changes meanwhile. 4.7.18 on the phone: buffers
+ * 1.49 ms per load, arrays 1.95, direct 2.01, and shared texture pages (since
+ * removed) made buffers slower, 1.71. "novbo.on" = arrays, "nobatch.on" = direct. */
+extern "C" void e7TuneFrame(unsigned wallUs, unsigned cpuUs) {
+    static const struct { const char* name; signed char batch, buffers; } way[3] = {
+        { "buffers", 1, 1 }, { "arrays", 1, 0 }, { "direct", 0, 0 } };
+    static struct { double wall, cpu, load, in, tri; unsigned n; } sum[3];
+    static int state = -1, cur, count, round;
+    const double load = 3.4 + 0.08 * tune_in + 0.0062 * tune_tri, in = tune_in, tri = tune_tri;
+    tune_in = tune_tri = 0;
+    if (state < 0) {
+        FILE* f = fopen("waytest.on", "r");
+        state = f != NULL;
+        if (f) fclose(f);
+        f = fopen("novbo.on", "r");
+        if (f) { fclose(f); e7_buffers = 0; }
+    }
+    if (state != 1 || g_StageNum == 90 || in < 15 || e7TestMode >= 0) return;
+    if (++count > 2) {
+        sum[cur].wall += wallUs; sum[cur].cpu += cpuUs; sum[cur].load += load;
+        sum[cur].in += in; sum[cur].tri += tri; sum[cur].n++;
+    }
+    if (count < 20) return;
+    count = 0;
+    if (++cur == 3) { cur = 0; round++; }
+    if (round == 9) {
+        int best = 0;
+        for (int i = 0; i < 3; i++) {
+            char l[200];
+            snprintf(l, sizeof(l), "WAY %s: draw %.1f cpu %.1f ms for %.0f draws %.0f tris, %.3f per load (cpu %.3f)", way[i].name,
+                     sum[i].wall / sum[i].n / 1e3, sum[i].cpu / sum[i].n / 1e3, sum[i].in / sum[i].n, sum[i].tri / sum[i].n,
+                     sum[i].wall / sum[i].load / 1e3, sum[i].cpu / sum[i].load / 1e3);
+            e7fe_perf_line(l);
+            if (sum[i].wall / sum[i].load < sum[best].wall / sum[best].load) best = i;
+        }
+        char l[80];
+        snprintf(l, sizeof(l), "WAY chosen: %s", way[best].name);
+        e7fe_perf_line(l);
+        cur = best;
+        state = 0;
+    }
+    e7_batch_on = way[cur].batch;
+    e7_buffers = way[cur].buffers;
+}
+extern "C" int e7BatchReport(int frames, char* out, int len) {
+    const int n = snprintf(out, len, "GL draws %.1f of %.1f in %.1f groups | ", (double)st_calls / frames, (double)st_in / frames, (double)st_groups / frames);
+    st_calls = st_groups = st_in = 0;
+    return n;
+}
+#else
+a916 14
+    if (gl_cur_prg != NULL) {   /* D573: this batch's UV terms (gfx_uv_shader) */
+        for (int i = 0; i < 2; i++) {
+            if (gl_cur_prg->uv_locations[i] >= 0 &&
+                memcmp(gl_cur_prg->uv_vals[i], gl_uv_params[i], sizeof(gl_uv_params[i])) != 0) {
+                glUniform4fv(gl_cur_prg->uv_locations[i], 4, gl_uv_params[i]);
+                if (gl_cur_prg->clamp_locations[i] >= 0) {   /* half a texel in from the low edge; the tile's limit */
+                    const float* q = gl_uv_params[i];
+                    const float cl[4] = { 0.5f / max(q[12], 1.0f), 0.5f / max(q[13], 1.0f), q[14], q[15] };
+                    glUniform4fv(gl_cur_prg->clamp_locations[i], 1, cl);
+                }
+                memcpy(gl_cur_prg->uv_vals[i], gl_uv_params[i], sizeof(gl_uv_params[i]));
+            }
+        }
+    }
+a919 1
+#endif
+a1012 3
+#if defined(PLATFORM_E7)
+    return e7GlProc(name);   /* D573: libGLESv2 linked directly; extensions via EGL */
+#endif
+a1067 14
+#if defined(PLATFORM_E7)
+    /* D573: the Qt frontend's GLES2 context is current on this thread */
+    if (!gladLoadGLES2Loader(gl_load_proc) || glGetString == NULL || glEnable == NULL) {
+        sysFatalError("Could not load OpenGL ES 2.0.");
+    }
+    gl_core_profile = false;
+    gl_es = true;
+    gl_es2 = GLVersion.major < 3;
+    {
+        const char *v = (const char *)glGetString(GL_VERSION);
+        const char *r = (const char *)glGetString(GL_RENDERER);
+        sysLogPrintf(LOG_NOTE, "GL: %s | %s (GLES%d)", v ? v : "?", r ? r : "?", gl_es2 ? 2 : 3);
+    }
+#else
+a1076 1
+#endif
+d1091 1
+a1091 1
+    if (!gl_es2 && (GLVersion.major < 2 || (GLVersion.major == 2 && GLVersion.minor < 1))) {
+a1108 5
+    if (gl_es2) {
+        /* no textureSize(): 3-point (and its int-mix) is desktop/ES3 only */
+        if (current_filter_mode == FILTER_THREE_POINT) current_filter_mode = FILTER_LINEAR;
+        gl_mirror_clamp = GL_MIRRORED_REPEAT;
+    } else
+d1115 1
+a1115 4
+    if (gl_es2) {
+        gl_glsl_version = 100;
+        snprintf(gl_glsl_version_str, sizeof(gl_glsl_version_str), "100");
+    } else if (gl_es) {
+d1147 1
+a1147 5
+        gfx_fog_vertex = (fp && fp[0] == '1') ? 0 : 1;
+#if defined(PLATFORM_E7)
+        gfx_fog_vertex = 1;   /* the only mode here, see LoadedVertex */
+#endif
+          /* D543: per-vertex RSP fog by default */
+a1151 1
+#if !defined(PLATFORM_E7)   /* E7: client-side arrays (gl_client_base) */
+a1153 1
+#endif
+d1155 1
+a1155 1
+    if (!gl_es2 && (gl_core_profile || gl_es)) {
+a1186 4
+#if defined(PLATFORM_E7)
+    glc_view[2] = glc_view[6] = -1;
+    e7_draw_held();
+#endif
+a1211 6
+#if defined(PLATFORM_E7)
+    e7_draw_held();
+#endif
+#if !defined(PLATFORM_E7)
+    /* E7: the touch overlay still draws on this frame, and a flush here makes
+     * the tile-based GPU render it in two passes; the swap flushes */
+a1212 1
+#endif
+d1235 1
+a1235 4
+#if defined(PLATFORM_E7)
+    e7_draw_held();
+#endif
+    size_t n = (size_t)width * height * 4;   /* RGBA room for the GLES2 read */
+d1238 5
+a1242 21
+    if (gl_es2) {
+        /* D573: GLES 2.0 has no GL_READ_FRAMEBUFFER / glReadBuffer and only
+         * guarantees GL_RGBA + GL_UNSIGNED_BYTE for glReadPixels (the desktop
+         * calls are null in the loader -- the dump hung the E7 renderer).
+         * Read RGBA from the default framebuffer, then pack to RGB. */
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glFinish();
+        glReadPixels(0, 0, (GLsizei)width, (GLsizei)height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        for (size_t i = 0, m = (size_t)width * height; i < m; i++) {
+            pixels[3 * i + 0] = pixels[4 * i + 0];
+            pixels[3 * i + 1] = pixels[4 * i + 1];
+            pixels[3 * i + 2] = pixels[4 * i + 2];
+        }
+    } else {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        glReadBuffer(GL_BACK);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glFinish();
+        glReadPixels(0, 0, (GLsizei)width, (GLsizei)height, GL_RGB, GL_UNSIGNED_BYTE, pixels);
+    }
+d1273 2
+a1274 2
+    GLC_BindTexture2D(clrbuf);
+    glTexImage2D(GL_TEXTURE_2D, 0, gl_es2 ? GL_RGB : GL_RGB8, 1, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
+d1277 1
+a1277 1
+    GLC_BindTexture2D(0);
+d1330 1
+a1330 1
+                    GLC_BindTexture2D(fb.clrbuf);
+d1332 1
+a1332 1
+                    GLC_BindTexture2D(0);
+a1370 3
+#if defined(PLATFORM_E7)
+    e7_draw_held();
+#endif
+a1388 4
+#if defined(PLATFORM_E7)
+    if (clear_depth && !clear_color && gl_depth_clean) return;   /* cleared with the colour, untouched since */
+    e7_draw_held();
+#endif
+a1395 11
+#if defined(PLATFORM_E7)
+    if (clear_depth) {
+        GLS_DepthMask(true);   /* left on: the next set_depth_mode sees it */
+        mask |= GL_DEPTH_BUFFER_BIT;
+        gl_depth_clean = true;
+    }
+    glClear(mask);
+    if (clear_depth) GLS_DepthMask(current_depth_mask);
+    glEnable(GL_SCISSOR_TEST);
+    return;
+#endif
+a1429 5
+#if defined(PLATFORM_E7)
+    gl_tile_tex[0] = framebuffers[fb_id].clrbuf;
+    current_textures_linear_filter[0] = true;
+    return;
+#endif
+d1431 2
+a1432 2
+    GLC_ActiveTexture(GL_TEXTURE0 + 0);
+    GLC_BindTexture2D(framebuffers[fb_id].clrbuf);
+a1437 3
+#if defined(PLATFORM_E7)
+    e7_draw_held();
+#endif
+a1492 1
+    if (gl_es2 && mode == FILTER_THREE_POINT) mode = FILTER_LINEAR;   /* D573: GLSL ES 1.00 */
+d1505 1
+a1505 2
+	GLfloat max_aniso_level = 1.0f;
+	if (gl_es2) return 1;   /* D573: no anisotropic filtering on the E7 */
+file port/fast3d/gfx_pc.cpp
+base c3daf3b7daa93292600b842f12cff16ab05fde10b0637186cb3672b3ace406ff
+result f8931e56f2d0a9f65aee92c29eb7ba598dc4538006ff938a8896ca03281c46aa
+a30 3
+#if defined(PLATFORM_E7)
+#include "../../e7/e7_mem.h"   /* e7MemIsHost (D573) */
+#endif
+a89 9
+#if defined(PLATFORM_E7)
+/* E7: one 32-byte cache line per vertex. Fog is always per vertex here
+ * (gfx_fog_vertex), so the GPU's fog value is `fog` itself. */
+#define FOG_N_SET(d, v) ((void)0)
+#define FOG_N(v) ((float)(v)->fog)
+struct alignas(32) LoadedVertex {
+#else
+#define FOG_N_SET(d, v) ((d)->fog_n = (v))
+#define FOG_N(v) ((v)->fog_n)
+a90 1
+#endif
+a95 2
+    uint8_t near_f;   /* E7: 1 = w < 0, 2 = at or behind the near plane (the triangle needs the CPU near clip) */
+#if !defined(PLATFORM_E7)
+a96 1
+#endif
+a97 3
+#if defined(PLATFORM_E7)
+static_assert(sizeof(LoadedVertex) == 32, "one cache line");
+#endif
+a357 15
+#if defined(PLATFORM_E7)
+/* E7: indexed draws. A loaded vertex used by several triangles of one draw
+ * (GE's G_TRI4 meshes share most of them) is converted and stored once; the
+ * draw lists indices. The vertex -> stored-copy map is valid only through a
+ * run of triangle commands: any other display-list command (a vertex load,
+ * a colour, a mode) and every flush start a new generation (gfx_run_dl). */
+static uint16_t buf_idx[MAX_BUFFERED * 3];
+static size_t buf_idx_n, buf_vtx_n;
+static uint16_t vtx_slot[MAX_VERTICES];
+static uint32_t vtx_slot_gen[MAX_VERTICES];
+static uint32_t vtx_gen = 1;
+extern "C" const uint16_t *gfx_e7_idx;   /* fast3d/gfx_opengl.cpp draws with these */
+extern "C" size_t gfx_e7_idx_n;
+#endif
+
+a361 4
+#if defined(PLATFORM_E7)
+        gfx_e7_idx = buf_idx;
+        gfx_e7_idx_n = buf_idx_n;
+#endif
+a365 4
+#if defined(PLATFORM_E7)
+    buf_idx_n = buf_vtx_n = 0;
+    vtx_gen++;
+#endif
+a367 37
+#if defined(PLATFORM_E7)
+/* E7 perf line: which state change ends each draw batch (source line of the
+ * gfx_flush call), to see what merging draws could save. */
+static struct { int line; unsigned n, tris; } s_flush_at[48];
+static unsigned s_flush_frames_tris;
+static void gfx_flush_at(int line) {
+    if (buf_vbo_len > 0) {
+        int i = 0;
+        while (i < 48 && s_flush_at[i].line && s_flush_at[i].line != line) i++;
+        if (i < 48) { s_flush_at[i].line = line; s_flush_at[i].n++; s_flush_at[i].tris += buf_vbo_num_tris; }
+        s_flush_frames_tris += buf_vbo_num_tris;
+    }
+    gfx_flush();
+}
+#define gfx_flush() gfx_flush_at(__LINE__)
+extern "C" int e7BatchReport(int frames, char* out, int len);   /* gfx_opengl.cpp */
+extern "C" void e7FlushReport(int frames, char *out, int len) {
+    int used = e7BatchReport(frames, out, len);
+    used += snprintf(out + used, len - used, "draws per frame by what ended them (gfx_pc.cpp line: draws, tris per draw):");
+    unsigned total = 0;
+    for (int k = 0; k < 8; k++) {
+        int best = -1;
+        for (int i = 0; i < 48; i++)
+            if (s_flush_at[i].line && s_flush_at[i].n && (best < 0 || s_flush_at[i].n > s_flush_at[best].n)) best = i;
+        if (best < 0) break;
+        total += s_flush_at[best].n;
+        if (used < len)
+            used += snprintf(out + used, len - used, " L%d %.1f (%.1f)", s_flush_at[best].line,
+                             (double)s_flush_at[best].n / frames, (double)s_flush_at[best].tris / s_flush_at[best].n);
+        s_flush_at[best].n = 0;
+    }
+    for (int i = 0; i < 48; i++) { s_flush_at[i].n = 0; s_flush_at[i].tris = 0; }
+    s_flush_frames_tris = 0;
+    (void)total;
+}
+#endif
+
+a714 9
+#if defined(PLATFORM_E7)
+/* the last texture found for each of 256 key groups: the map's own search
+ * divides (in software here) and walks its nodes. Emptied when any entry goes. */
+static TextureCacheNode* tex_memo[256];
+static inline void tex_memo_clear(void) { memset(tex_memo, 0, sizeof(tex_memo)); }
+typedef uint32_t __attribute__((may_alias)) u32_any;
+#else
+static inline void tex_memo_clear(void) {}
+#endif
+a716 1
+    tex_memo_clear();
+d734 1
+a735 15
+#if defined(PLATFORM_E7)
+    const uint32_t ka = (uint32_t)(uintptr_t)key.texture_addr;
+    TextureCacheNode** const memo = &tex_memo[((ka >> 3) ^ (ka >> 11) ^ key.palette_hash ^ (key.palette_hash >> 9)) & 255];
+    if (*memo && (*memo)->first == key) {
+        TextureCacheNode* const m = *memo;
+        if (*n != m) {
+            gfx_flush();
+            gfx_rapi->select_texture(i, m->second.texture_id, m->second.linear_filter);
+            *n = m;
+        }
+        gfx_texture_cache.lru.splice(gfx_texture_cache.lru.end(), gfx_texture_cache.lru, m->second.lru_location);
+        return true;
+    }
+#endif
+    TextureCacheMap::iterator it = gfx_texture_cache.map.find(key);
+a737 10
+#if defined(PLATFORM_E7)
+        /* the triangles buffered so far keep drawing with what is bound:
+         * end their draw only if this load switches to another texture
+         * (gfx_sp_tri1 no longer flushes before every import) */
+        if (*n != &*it) {
+            gfx_flush();
+            gfx_rapi->select_texture(i, it->second.texture_id, it->second.linear_filter);
+        }
+        *memo = &*it;
+#else
+a738 1
+#endif
+a744 3
+#if defined(PLATFORM_E7)
+    gfx_flush();   /* a new texture: bound and uploaded below */
+#endif
+a750 1
+        tex_memo_clear();
+a772 1
+    tex_memo_clear();
+a801 1
+    tex_memo_clear();
+d836 1
+a836 1
+    if (a >= PORT_CART_BASE && a < PORT_CART_BASE + 0x10000000u) return false; // cart map + sidecar
+a1157 14
+#if defined(PLATFORM_E7)
+/* a hash of palette entries, a word at a time (FNV with the high bits folded
+ * back in: a multiply alone never moves them down) */
+static uint32_t gfx_hash_words(const void* data, size_t bytes) {
+    const uint32_t* w = (const uint32_t*)data;
+    uint32_t h = 2166136261u;
+    for (size_t n = bytes / 4; n > 0; n--) {
+        h = (h ^ *w++) * 16777619u;
+        h ^= h >> 15;
+    }
+    return h;
+}
+#endif
+
+a1244 4
+#if defined(PLATFORM_E7)
+        if (siz != G_IM_SIZ_4b && rdp.palette_hash == 0)
+            rdp.palette_hash = gfx_hash_words(rdp.palette, sizeof(rdp.palette)) | 1u;
+#endif
+a1246 3
+#if defined(PLATFORM_E7)
+            ph = gfx_hash_words(rdp.palette + (palette_index & 15) * 16, 16 * sizeof(uint16_t));
+#else
+a1252 1
+#endif
+a1895 5
+#if defined(PLATFORM_E7)
+/* E7: no environment, so none of them; the compiler then drops their code from
+ * gfx_sp_tri1, which is larger than the instruction cache */
+static inline bool tri_dbg(void) { return false; }
+#else
+a1906 1
+#endif
+a2107 90
+#if defined(PLATFORM_E7)
+/* E7: gfx_sp_vertex for everything but environment mapping. The same maths
+ * with the per-command terms worked out once: the aspect correction is folded
+ * into the matrix, the lights are scaled ahead, and the comparisons with w
+ * read sign bits (a VFP11 compare stalls the pipeline). */
+static void gfx_sp_vertex_e7(size_t n, size_t dest_index, const Vtx* v) {
+    float m[4][4];
+    {
+        const float k = fbActive ? 1.0f : rsp.aspect_scale / gfx_current_dimensions.aspect_ratio;
+        const float ofs = fbActive ? 0.0f : rsp.aspect_ofs;
+        for (int i = 0; i < 4; i++) {
+            m[i][0] = (ofs * rsp.MP_matrix[i][3] + rsp.MP_matrix[i][0]) * k;
+            m[i][1] = rsp.MP_matrix[i][1];
+            m[i][2] = rsp.MP_matrix[i][2];
+            m[i][3] = rsp.MP_matrix[i][3];
+        }
+    }
+    const int32_t ss = rsp.texture_scaling_factor.s, st = rsp.texture_scaling_factor.t;
+    const bool lit = (rsp.geometry_mode & G_LIGHTING) != 0;
+    const bool fog = (rsp.geometry_mode & G_FOG) != 0;
+    const float fog_mul = rsp.fog_mul, fog_ofs = rsp.fog_offset;
+    int nl = 0, amb[3] = { 0, 0, 0 };
+    float ldir[MAX_LIGHTS][3], lcol[MAX_LIGHTS][3];
+    if (lit) {
+        nl = rsp.current_num_lights > 0 ? std::min(rsp.current_num_lights - 1, MAX_LIGHTS) : 0;
+        if (rsp.lights_changed) {
+            for (int i = 0; i < nl; i++) {
+                calculate_normal_dir(&rsp.current_lights[i], rsp.current_lights_coeffs[i]);
+            }
+            if (rsp.lookat_enabled) {
+                calculate_normal_dir(&rsp.lookat[0], rsp.current_lookat_coeffs[0]);
+                calculate_normal_dir(&rsp.lookat[1], rsp.current_lookat_coeffs[1]);
+            }
+            rsp.lights_changed = false;
+        }
+        for (int c = 0; c < 3; c++) amb[c] = rsp.current_lights[nl].col[c];
+        for (int i = 0; i < nl; i++) for (int c = 0; c < 3; c++) {
+            ldir[i][c] = rsp.current_lights_coeffs[i][c] / 127.0f;
+            lcol[i][c] = rsp.current_lights[i].col[c];
+        }
+    }
+    struct LoadedVertex* d = &rsp.loaded_vertices[dest_index];
+    for (; n > 0; n--, v++, d++) {
+        __builtin_prefetch(v + 4);
+        __builtin_prefetch(d + 2);
+        const float ox = v->v.ob[0], oy = v->v.ob[1], oz = v->v.ob[2];
+        const float x = ox * m[0][0] + oy * m[1][0] + oz * m[2][0] + m[3][0];
+        const float y = ox * m[0][1] + oy * m[1][1] + oz * m[2][1] + m[3][1];
+        const float z = ox * m[0][2] + oy * m[1][2] + oz * m[2][2] + m[3][2];
+        const float w = ox * m[0][3] + oy * m[1][3] + oz * m[2][3] + m[3][3];
+        union { float f[7]; int32_t i[7]; } s;
+        s.f[0] = x + w; s.f[1] = w - x; s.f[2] = y + w; s.f[3] = w - y; s.f[4] = w - z;
+        s.f[5] = z + w - 1e-4f; s.f[6] = w;
+        d->x = x; d->y = y; d->z = z; d->w = w;
+        d->u = (int16_t)(v->v.tc[0] * ss >> 16);
+        d->v = (int16_t)(v->v.tc[1] * st >> 16);
+        if (!lit) {
+            *(u32_any*)&d->color = *(const u32_any*)v->v.cn;   /* aligned; memcpy is a call here */
+        } else {
+            const float nx = (int8_t)v->n.n[0], ny = (int8_t)v->n.n[1], nz = (int8_t)v->n.n[2];
+            int r = amb[0], g = amb[1], b = amb[2];
+            for (int i = 0; i < nl; i++) {
+                const float in = nx * ldir[i][0] + ny * ldir[i][1] + nz * ldir[i][2];
+                if (in > 0.0f) {
+                    r += in * lcol[i][0];
+                    g += in * lcol[i][1];
+                    b += in * lcol[i][2];
+                }
+            }
+            d->color.r = r > 255 ? 255 : r;
+            d->color.g = g > 255 ? 255 : g;
+            d->color.b = b > 255 ? 255 : b;
+            d->color.a = v->n.a;
+        }
+        if (fog) {
+            const float fw = (w < 0.001f && w > -0.001f) ? 0.001f : w;
+            const int f = (int)clampf(z / fw * fog_mul + fog_ofs, 0.f, 255.f);
+            d->fog = f;
+            FOG_N_SET(d, f);
+        } else {
+            d->fog = rdp.fog_color.a;
+            FOG_N_SET(d, d->fog);
+        }
+        const uint32_t *b = (const uint32_t*)s.i;
+        d->clip_rej = (b[0] >> 31) | (b[1] >> 31) << 1 | (b[2] >> 31) << 2 | (b[3] >> 31) << 3 | (b[4] >> 31) << 5;
+        d->near_f = (b[6] >> 31) | (b[5] >> 31) << 1;
+    }
+}
+#endif
+
+a2114 7
+#if defined(PLATFORM_E7)
+    if ((rsp.geometry_mode & (G_LIGHTING | G_TEXTURE_GEN)) != (G_LIGHTING | G_TEXTURE_GEN) &&
+        gfx_fog_vertex && !tri_dbg()) {
+        gfx_sp_vertex_e7(n_vertices, dest_index, vertices);
+        return;
+    }
+#endif
+a2262 1
+        d->near_f = (w < 0.0f ? 1 : 0) | (z + w - 1e-4f > 0.0f ? 0 : 2);
+d2288 1
+a2288 1
+            FOG_N_SET(d, gfx_fog_vertex ? d->fog : d->z * rsp.fog_mul + d->w * rsp.fog_offset);
+d2291 1
+a2291 1
+            FOG_N_SET(d, gfx_fog_vertex ? d->fog : d->fog * d->w);
+a2419 212
+/* D573: x / 255.0f for every uint8_t x, the same division done once (the
+ * colour attributes of every emitted vertex used to divide). */
+static const struct GfxU8Unit {
+    float v[256];
+    GfxU8Unit() { for (int i = 0; i < 256; i++) v[i] = i / 255.0f; }
+    float operator[](uint8_t i) const { return v[i]; }
+} gfx_u8_unit;
+
+/* D573: packed colour attributes and UV maths in the vertex shader
+ * (gfx_opengl.cpp gfx_packed_colors, gfx_uv_shader). */
+int gfx_packed_colors(void);
+int gfx_uv_shader(void);
+#if defined(PLATFORM_E7)
+#define gfx_packed_colors() 1
+#define gfx_uv_shader() 1
+#endif
+void gfx_opengl_set_uv_params(const float p[2][16]);
+static const float (*gfx_uv_check_params)[16];   /* GE_UVSHADER=2 */
+static bool gfx_uv_stale = true;   /* the UV uniforms need rebuilding */
+
+/* One combiner input's colour for one vertex as the 4 bytes the float path
+ * would have converted: r,g,b from mapping k=0, a from k=1 (alpha only).
+ * The same switch, with `tmp` shared across k, as the float path below. */
+static inline void gfx_input_rgba(const ColorCombiner* comb, int j, bool use_alpha,
+                                  const struct LoadedVertex* vi, float w, uint8_t out[4]) {
+    struct RGBA* color = 0;
+    struct RGBA tmp = { 0 };
+    out[3] = 0;
+    for (int k = 0; k < 1 + (use_alpha ? 1 : 0); k++) {
+        switch (comb->shader_input_mapping[k][j]) {
+            case G_CCMUX_PRIMITIVE:   color = &rdp.prim_color; break;
+            case G_CCMUX_SHADE:       color = (struct RGBA*)&vi->color; break;
+            case G_CCMUX_SHADE_ALPHA: tmp.r = tmp.g = tmp.b = vi->color.a; color = &tmp; break;
+            case G_CCMUX_ENVIRONMENT: color = &rdp.env_color; break;
+            case G_CCMUX_PRIMITIVE_ALPHA: tmp.r = tmp.g = tmp.b = rdp.prim_color.a; color = &tmp; break;
+            case G_CCMUX_ENV_ALPHA:   tmp.r = tmp.g = tmp.b = rdp.env_color.a; color = &tmp; break;
+            case G_CCMUX_PRIM_LOD_FRAC: tmp.r = tmp.g = tmp.b = rdp.prim_lod_fraction; color = &tmp; break;
+            case G_CCMUX_LOD_FRACTION:
+                if (rdp.other_mode_h & G_TL_LOD) {
+                    const float distance_frac = std::max(0.f, std::min(w / 1024.f, 1.f));
+                    tmp.r = tmp.g = tmp.b = tmp.a = (0.7f + distance_frac * 0.3f) * 255.f;
+                } else {
+                    tmp.r = tmp.g = tmp.b = tmp.a = 255;
+                }
+                color = &tmp;
+                break;
+            case G_ACMUX_PRIM_LOD_FRAC: tmp.a = rdp.prim_lod_fraction; color = &tmp; break;
+            default: memset(&tmp, 0, sizeof(tmp)); color = &tmp; break;
+        }
+        if (k == 0) { out[0] = color->r; out[1] = color->g; out[2] = color->b; }
+        else        { out[3] = color->a; }
+    }
+}
+/* does input j read the vertex (shade, shade alpha, or w for LOD fraction) */
+static inline bool gfx_input_per_vertex(const ColorCombiner* comb, int j, bool use_alpha) {
+    for (int k = 0; k < 1 + (use_alpha ? 1 : 0); k++) {
+        switch (comb->shader_input_mapping[k][j]) {
+            case G_CCMUX_SHADE: case G_CCMUX_SHADE_ALPHA: case G_CCMUX_LOD_FRACTION: return true;
+        }
+    }
+    return false;
+}
+
+/* D573: per-triangle state cache. Everything gfx_sp_tri1 derives from the
+ * RDP/RSP state (depth mode, viewport, combiner, texture geometry, wrap
+ * windows, shader program, blend, clip parameters) is a function of that
+ * state alone, and the game draws long runs of triangles between state
+ * commands. gfx_run_dl sets gfx_tri_dirty on every command except vertex
+ * loads and triangles; gfx_run and reset_texture_state set it too. While it
+ * is clear, gfx_sp_tri1 reuses the last result (and the GL state that result
+ * already set). Rects always recompute (they patch the state around the
+ * call). On by default on the E7 only; GE_TRICACHE=0/1 overrides. */
+static bool gfx_tri_dirty = true;
+static inline int gfx_tri_cache_on(void) {
+#if defined(PLATFORM_E7)
+    return 1;
+#endif
+    static int v = -1;
+    if (v < 0) {
+        const char* e = getenv("GE_TRICACHE");
+#if defined(PLATFORM_E7)
+        v = !(e && e[0] == '0');
+#else
+        v = (e && e[0] == '1') ? 1 : 0;
+#endif
+        if (e && e[0] == '2') v = 2;   /* verify: recompute on every hit, count mismatches */
+    }
+    return v;
+}
+static unsigned gfx_tsc_hits, gfx_tsc_bad;
+static struct TriStateCache {
+    bool use_alpha, use_fog, use_grayscale, use_modulate;
+    ColorCombiner* comb;
+    uint32_t tm;
+    uint32_t tex_width[2], tex_height[2], tex_width2[2], tex_height2[2];
+    bool wrap_s[2], wrap_t[2];
+    float wrap_tw[2], wrap_th[2], wrap_uls[2], wrap_ult[2];
+    uint8_t num_inputs;
+    bool used_textures[2];
+    struct GfxClipParameters clip_parameters;
+} gfx_tsc;
+
+#if defined(PLATFORM_E7)
+/* E7: what one stored vertex consists of under the current state, worked out
+ * once per state change (gfx_sp_tri1) and used for every vertex until the
+ * next. Copies integers only: position, S/T per texture, fog and colours as
+ * packed bytes (gfx_packed_colors, gfx_uv_shader and per-vertex fog are on). */
+static struct EmitPlan {
+    bool ok;              /* describes the state gfx_tsc holds */
+    bool usable;          /* the packed path applies at all */
+    bool fog, gray, use_alpha;
+    uint8_t n_tex, n_in;
+    uint8_t kind[8];      /* 0 = the constant, 1 = the vertex colour under that mask, 2 = gfx_input_rgba */
+    uint32_t constant[8], fog_rgb, gray_rgba;
+    const ColorCombiner* comb;
+} e7_plan;
+
+static void e7_plan_build(void) {
+    EmitPlan& p = e7_plan;
+    const TriStateCache& c = gfx_tsc;
+    p.usable = gfx_packed_colors() && gfx_uv_shader() == 1 && gfx_fog_vertex && c.num_inputs <= 7 &&
+               !c.clip_parameters.z_is_from_0_to_1 && !c.clip_parameters.invert_y;
+    p.fog = c.use_fog;
+    p.gray = c.use_grayscale;
+    p.use_alpha = c.use_alpha;
+    p.comb = c.comb;
+    p.n_tex = (c.used_textures[0] ? 1 : 0) + (c.used_textures[1] ? 1 : 0);
+    p.n_in = c.num_inputs;
+    p.fog_rgb = rdp.fog_color.r | rdp.fog_color.g << 8 | rdp.fog_color.b << 16;
+    memcpy(&p.gray_rgba, &rdp.grayscale_color, 4);
+    for (int j = 0; j < p.n_in && p.usable; j++) {
+        const uint8_t a = c.comb->shader_input_mapping[0][j], b = c.comb->shader_input_mapping[1][j];
+        if (a == G_CCMUX_SHADE && (!c.use_alpha || b == G_CCMUX_SHADE)) {
+            p.kind[j] = 1;
+            p.constant[j] = c.use_alpha ? 0xffffffffu : 0x00ffffffu;   /* no alpha: 0, as gfx_input_rgba */
+        } else if (gfx_input_per_vertex(c.comb, j, c.use_alpha)) {
+            p.kind[j] = 2;
+        } else {
+            p.kind[j] = 0;
+            uint8_t rgba[4];
+            gfx_input_rgba(c.comb, j, c.use_alpha, &rsp.loaded_vertices[0], 0.f, rgba);
+            memcpy(&p.constant[j], rgba, 4);
+        }
+    }
+    p.ok = true;
+}
+
+static inline void e7_emit_vertex(const struct LoadedVertex* v) {
+    const EmitPlan& p = e7_plan;
+    const uint32_t* s = (const uint32_t*)v;   /* x y z w u v colour */
+    uint32_t* d = (uint32_t*)&buf_vbo[buf_vbo_len];
+    d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = s[3];
+    d += 4;
+    for (int t = p.n_tex; t > 0; t--) { d[0] = s[4]; d[1] = s[5]; d += 2; }
+    if (p.fog) *d++ = p.fog_rgb | (uint32_t)v->fog << 24;
+    if (p.gray) *d++ = p.gray_rgba;
+    for (int j = 0; j < p.n_in; j++) {
+        if (p.kind[j] == 1) *d++ = s[6] & p.constant[j];
+        else if (p.kind[j] == 0) *d++ = p.constant[j];
+        else gfx_input_rgba(p.comb, j, p.use_alpha, v, v->w, (uint8_t*)d++);
+    }
+    buf_vbo_len = (float*)d - buf_vbo;
+}
+
+/* the vertex of index li, stored once per draw (see vtx_slot) */
+static inline void e7_emit_index(unsigned li) {
+    if (vtx_slot_gen[li] != vtx_gen) {
+        vtx_slot_gen[li] = vtx_gen;
+        vtx_slot[li] = (uint16_t)buf_vtx_n++;
+        e7_emit_vertex(&rsp.loaded_vertices[li]);
+    }
+    buf_idx[buf_idx_n++] = vtx_slot[li];
+}
+
+static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bool is_rect);
+
+/* A triangle of a display list. The same rejection tests as gfx_sp_tri1, on
+ * the flags gfx_sp_vertex left; when the state is the last triangle's, it is
+ * emitted here, else (or near-clipped) gfx_sp_tri1 does it. */
+static void gfx_sp_tri_e7(unsigned i1, unsigned i2, unsigned i3) {
+    const struct LoadedVertex* a = &rsp.loaded_vertices[i1];
+    const struct LoadedVertex* b = &rsp.loaded_vertices[i2];
+    const struct LoadedVertex* c = &rsp.loaded_vertices[i3];
+    const unsigned nf = a->near_f | b->near_f | c->near_f;
+    const bool clip = (rsp.extra_geometry_mode & G_NO_CLIPPING_EXT) == 0;
+    if (clip && !(nf & 1) && (a->clip_rej & b->clip_rej & c->clip_rej)) return;
+    /* all behind the near plane: the CPU near clip would drop it, after the state setup */
+    if (clip && (a->near_f & b->near_f & c->near_f & 2)) return;
+    const uint32_t cull = rsp.geometry_mode & G_CULL_BOTH;
+    if (cull) {
+        if (cull == G_CULL_BOTH) return;
+        const float det = a->x * (b->y * c->w - b->w * c->y) -
+                          a->y * (b->x * c->w - b->w * c->x) +
+                          a->w * (b->x * c->y - b->y * c->x);
+        /* cross = -det, see gfx_sp_tri1 */
+        if (cull == G_CULL_FRONT ? det >= 0 : det <= 0) return;
+    }
+    if (gfx_tri_dirty || gfx_uv_stale || (clip && (nf & 2)) || !e7_plan.ok || !e7_plan.usable || tri_dbg() ||
+        (i1 | i2 | i3) >= MAX_VERTICES) {
+        gfx_sp_tri1(i1, i2, i3, false);
+        return;
+    }
+    e7_emit_index(i1);
+    e7_emit_index(i2);
+    e7_emit_index(i3);
+    if (++buf_vbo_num_tris >= MAX_BUFFERED) gfx_flush();
+}
+#define GFX_TRI(a, b, c) gfx_sp_tri_e7(a, b, c)
+#else
+#define GFX_TRI(a, b, c) gfx_sp_tri1(a, b, c, false)
+#endif
+
+a2460 9
+#if defined(PLATFORM_E7)
+        /* D573: the same sign without the six divides (VFP11: ~17 cycles
+         * each). The projected cross below is -det[x y w] / (w1 w2 w3), and
+         * the w<0 parity flip removes the sign of w1 w2 w3, so the flipped
+         * cross has the sign of -det[x y w]. */
+        float cross = -(v1->x * (v2->y * v3->w - v2->w * v3->y) -
+                        v1->y * (v2->x * v3->w - v2->w * v3->x) +
+                        v1->w * (v2->x * v3->y - v2->y * v3->x));
+#else
+a2471 1
+#endif
+a2497 2
+    const bool tsc_check = gfx_tri_cache_on() == 2 && !gfx_tri_dirty && !is_rect;
+    if (gfx_tri_dirty || is_rect || gfx_tri_cache_on() != 1) { /* D573: state block, see gfx_tsc */
+a2604 1
+#if !defined(PLATFORM_E7)   /* E7: gfx_texture_cache_lookup flushes when the texture changes */
+a2605 1
+#endif
+d2721 1
+a2721 1
+#if defined(PORT) && !defined(PLATFORM_E7)
+d2768 1
+a2768 1
+#if defined(PORT) && !defined(PLATFORM_E7)
+a2868 78
+    if (tsc_check) {   /* GE_TRICACHE=2: would the cached state have matched? */
+        bool bad = gfx_tsc.use_alpha != use_alpha || gfx_tsc.use_fog != use_fog ||
+                   gfx_tsc.use_grayscale != use_grayscale || gfx_tsc.use_modulate != use_modulate ||
+                   gfx_tsc.comb != comb || gfx_tsc.tm != tm || gfx_tsc.num_inputs != num_inputs ||
+                   memcmp(&gfx_tsc.clip_parameters, &clip_parameters, sizeof(clip_parameters)) != 0;
+        for (int t = 0; t < 2; t++) {
+            bad = bad || gfx_tsc.used_textures[t] != used_textures[t] || gfx_tsc.wrap_s[t] != wrap_s[t] ||
+                  gfx_tsc.wrap_t[t] != wrap_t[t] || gfx_tsc.wrap_tw[t] != wrap_tw[t] ||
+                  gfx_tsc.wrap_th[t] != wrap_th[t] || gfx_tsc.wrap_uls[t] != wrap_uls[t] ||
+                  gfx_tsc.wrap_ult[t] != wrap_ult[t];
+            if (comb->used_textures[t]) {
+                bad = bad || gfx_tsc.tex_width[t] != tex_width[t] || gfx_tsc.tex_height[t] != tex_height[t] ||
+                      gfx_tsc.tex_width2[t] != tex_width2[t] || gfx_tsc.tex_height2[t] != tex_height2[t];
+            }
+        }
+        gfx_tsc_hits++;
+        if (bad && gfx_tsc_bad++ < 10) {
+            sysLogPrintf(LOG_NOTE, "TRICACHE: mismatch on a cache hit (combine %llx omh %08x oml %08x)",
+                         (unsigned long long)rdp.combine_mode, (unsigned)rdp.other_mode_h, (unsigned)rdp.other_mode_l);
+        }
+        if ((gfx_tsc_hits & 0xffff) == 0) {
+            sysLogPrintf(LOG_NOTE, "TRICACHE: %u hits checked, %u mismatches", gfx_tsc_hits, gfx_tsc_bad);
+        }
+    }
+
+    gfx_tsc.use_alpha = use_alpha;
+    gfx_tsc.use_fog = use_fog;
+    gfx_tsc.use_grayscale = use_grayscale;
+    gfx_tsc.use_modulate = use_modulate;
+    gfx_tsc.comb = comb;
+    gfx_tsc.tm = tm;
+    gfx_tsc.num_inputs = num_inputs;
+    gfx_tsc.clip_parameters = clip_parameters;
+    for (int t = 0; t < 2; t++) {
+        /* an unused texunit's sizes are unset above and never read below */
+        if (comb->used_textures[t]) {
+            gfx_tsc.tex_width[t] = tex_width[t];
+            gfx_tsc.tex_height[t] = tex_height[t];
+            gfx_tsc.tex_width2[t] = tex_width2[t];
+            gfx_tsc.tex_height2[t] = tex_height2[t];
+        }
+        gfx_tsc.wrap_s[t] = wrap_s[t];
+        gfx_tsc.wrap_t[t] = wrap_t[t];
+        gfx_tsc.wrap_tw[t] = wrap_tw[t];
+        gfx_tsc.wrap_th[t] = wrap_th[t];
+        gfx_tsc.wrap_uls[t] = wrap_uls[t];
+        gfx_tsc.wrap_ult[t] = wrap_ult[t];
+        gfx_tsc.used_textures[t] = used_textures[t];
+    }
+    gfx_uv_stale = true;   /* the UV uniforms follow this state */
+#if defined(PLATFORM_E7)
+    e7_plan.ok = false;
+#endif
+    if (!is_rect) {
+        gfx_tri_dirty = false;
+    }
+    } /* end of the D573 state block */
+
+    const bool use_alpha = gfx_tsc.use_alpha;
+    const bool use_fog = gfx_tsc.use_fog;
+    const bool use_grayscale = gfx_tsc.use_grayscale;
+    const bool use_modulate = gfx_tsc.use_modulate;
+    ColorCombiner* const comb = gfx_tsc.comb;
+    const uint32_t tm = gfx_tsc.tm;
+    const uint8_t num_inputs = gfx_tsc.num_inputs;
+    const struct GfxClipParameters clip_parameters = gfx_tsc.clip_parameters;
+    const uint32_t* const tex_width = gfx_tsc.tex_width;
+    const uint32_t* const tex_height = gfx_tsc.tex_height;
+    const uint32_t* const tex_width2 = gfx_tsc.tex_width2;
+    const uint32_t* const tex_height2 = gfx_tsc.tex_height2;
+    const bool* const wrap_s = gfx_tsc.wrap_s;
+    const bool* const wrap_t = gfx_tsc.wrap_t;
+    const float* const wrap_tw = gfx_tsc.wrap_tw;
+    const float* const wrap_th = gfx_tsc.wrap_th;
+    const float* const wrap_uls = gfx_tsc.wrap_uls;
+    const float* const wrap_ult = gfx_tsc.wrap_ult;
+    const bool* const used_textures = gfx_tsc.used_textures;
+
+d2937 1
+a2937 1
+                    FOG_N_SET(o, a->fog_n + (b->fog_n - a->fog_n) * t);
+d2951 1
+a2951 1
+                    if (gfx_fog_vertex) FOG_N_SET(o, o->fog); // as gfx_sp_vertex
+a2966 124
+
+    /* D573 (E7 profile: this loop is the port's hottest code): the per-texunit
+     * terms of the UV computation are the same for the three vertices, so
+     * they are worked out once here. Bit-identical to doing it per vertex:
+     * the same expressions, and u / 2^s became u * 2^-s (exact in IEEE). */
+    float uv_scale_s[2] = { 1.0f, 1.0f }, uv_scale_t[2] = { 1.0f, 1.0f };
+    float uv_uls[2] = { 0, 0 }, uv_ult[2] = { 0, 0 };
+    float uv_tw[2] = { 1, 1 }, uv_th[2] = { 1, 1 };
+    float uv_clamp_s[2] = { 0, 0 }, uv_clamp_t[2] = { 0, 0 };
+    const bool uv_half = !is_rect && !(rdp.other_mode_h & G_TP_PERSP);
+    const bool uv_bilerp = !is_rect && (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT;
+    /* D573: with the UV maths on the GPU these terms only feed the uniforms,
+     * which can only change when the state block ran (or for a rect) */
+    const bool uv_same = gfx_uv_shader() == 1 && !gfx_uv_stale && !is_rect;
+    for (int t = 0; t < 2 && !uv_same; t++) {
+        if (!used_textures[t]) {
+            continue;
+        }
+        // TODO: fix this; for now just ignore smaller mips
+        const auto& tt = rdp.texture_tile[rdp.first_tile_index + gfx_lod_tile_offset(t)];
+        const int shifts = tt.shifts, shiftt = tt.shiftt;
+        if (shifts != 0) {
+            uv_scale_s[t] = shifts <= 10 ? 1.0f / (float)(1 << shifts) : (float)(1 << (16 - shifts));
+        }
+        if (shiftt != 0) {
+            uv_scale_t[t] = shiftt <= 10 ? 1.0f / (float)(1 << shiftt) : (float)(1 << (16 - shiftt));
+        }
+        uv_uls[t] = tt.uls / 4.0f;
+        uv_ult[t] = tt.ult / 4.0f;
+        uv_tw[t] = (float)tex_width[t];
+        uv_th[t] = (float)tex_height[t];
+        if (tm & (1 << 2 * t)) {
+            uv_clamp_s[t] = (tex_width2[t] - 0.5f) / tex_width[t];
+        }
+        if (tm & (1 << (2 * t + 1))) {
+            uv_clamp_t[t] = (tex_height2[t] - 0.5f) / tex_height[t];
+        }
+    }
+
+    /* D573: UV maths on the GPU (gfx_opengl.cpp gfx_uv_shader): the terms
+     * above as this batch's uniforms; a change flushes the batch first. */
+    const bool uv_gpu = gfx_uv_shader() != 0;
+    if (uv_gpu && !uv_same) {
+        static float uv_cur[2][16];
+        float p[2][16];
+        memset(p, 0, sizeof(p));
+        for (int t = 0; t < 2; t++) {
+            if (!used_textures[t]) {
+                continue;
+            }
+            float* q = p[t];
+            q[0] = uv_scale_s[t] / 32.0f;   /* exact: both powers of two */
+            q[1] = uv_scale_t[t] / 32.0f;
+            q[2] = uv_uls[t];
+            q[3] = uv_ult[t];
+            q[4] = wrap_s[t] ? wrap_tw[t] : 0.0f;
+            q[5] = wrap_t[t] ? wrap_th[t] : 0.0f;
+            q[6] = wrap_uls[t];
+            q[7] = wrap_ult[t];
+            q[8] = (float)tex_width[t];
+            q[9] = (float)tex_height[t];
+            q[10] = uv_half ? 0.5f : 1.0f;
+            q[11] = uv_bilerp ? 0.5f : 0.0f;
+            q[12] = uv_tw[t];
+            q[13] = uv_th[t];
+            q[14] = uv_clamp_s[t];
+            q[15] = uv_clamp_t[t];
+        }
+        if (gfx_uv_shader() == 2 && !gfx_uv_stale && !is_rect) {
+            /* verify the uv_same skip: these must equal the last set */
+            static unsigned n_same, n_stale;
+            n_same++;
+            if (memcmp(p, uv_cur, sizeof(p)) != 0) n_stale++;
+            if ((n_same & 0x3ffff) == 0)
+                sysLogPrintf(LOG_NOTE, "UVSHADER: %u skips checked, %u stale", n_same, n_stale);
+        }
+        if (memcmp(p, uv_cur, sizeof(p)) != 0) {
+            gfx_flush();
+            memcpy(uv_cur, p, sizeof(p));
+            gfx_opengl_set_uv_params(p);
+        }
+        /* sticky until rebuilt here: the near clip can return between the
+         * state block and this point (GE_UVSHADER=2 found that) */
+        gfx_uv_stale = is_rect;
+        gfx_uv_check_params = uv_cur;
+    }
+
+#if defined(PLATFORM_E7)
+    if (!e7_plan.ok) e7_plan_build();
+    if (e7_plan.usable) {
+        for (int i = 0; i < n_emit_verts; i++) {
+            const ptrdiff_t li = emit_v[i] - rsp.loaded_vertices;
+            if (!is_rect && li >= 0 && li < MAX_VERTICES) {
+                e7_emit_index((unsigned)li);
+            } else {
+                buf_idx[buf_idx_n++] = (uint16_t)buf_vtx_n++;
+                e7_emit_vertex(emit_v[i]);
+            }
+        }
+        buf_vbo_num_tris += n_out_tris;
+        if (buf_vbo_num_tris >= MAX_BUFFERED) gfx_flush();
+        return;
+    }
+#endif
+
+    /* D573: packed colours. Inputs that don't read the vertex (prim, env, ...)
+     * are the same 4 bytes for the three vertices: worked out once here. */
+    const bool packed = gfx_packed_colors() != 0;
+    uint8_t pk_const[8][4];
+    bool pk_vtx[8] = { false };
+    uint8_t pk_gray[4] = { 0 };
+    if (packed) {
+        for (int j = 0; j < num_inputs; j++) {
+            pk_vtx[j] = gfx_input_per_vertex(comb, j, use_alpha);
+            if (!pk_vtx[j]) {
+                gfx_input_rgba(comb, j, use_alpha, emit_v[0], 0.f, pk_const[j]);
+            }
+        }
+        pk_gray[0] = rdp.grayscale_color.r;
+        pk_gray[1] = rdp.grayscale_color.g;
+        pk_gray[2] = rdp.grayscale_color.b;
+        pk_gray[3] = rdp.grayscale_color.a;
+    }
+
+a2968 12
+#if defined(PLATFORM_E7)
+        {
+            const ptrdiff_t li = vi - rsp.loaded_vertices;
+            const bool shared = !is_rect && li >= 0 && li < MAX_VERTICES;
+            if (shared && vtx_slot_gen[li] == vtx_gen) {
+                buf_idx[buf_idx_n++] = vtx_slot[li];   /* already stored in this draw */
+                continue;
+            }
+            if (shared) { vtx_slot_gen[li] = vtx_gen; vtx_slot[li] = (uint16_t)buf_vtx_n; }
+            buf_idx[buf_idx_n++] = (uint16_t)buf_vtx_n++;
+        }
+#endif
+d2983 3
+a2985 5
+            if (uv_gpu && gfx_uv_shader() != 2) {   /* D573: the shader does the rest */
+                buf_vbo[buf_vbo_len++] = vi->u;
+                buf_vbo[buf_vbo_len++] = vi->v;
+                continue;
+            }
+d2990 19
+a3008 4
+            u *= uv_scale_s[t];
+            v *= uv_scale_t[t];
+            u -= uv_uls[t];
+            v -= uv_ult[t];
+d3034 4
+a3037 16
+            if (uv_half) {
+                u *= 0.5f;
+                v *= 0.5f;
+            }
+            if (uv_bilerp) {
+                // Linear filter adds 0.5f to the coordinates
+                u += 0.5f;
+                v += 0.5f;
+            }
+
+            if (uv_gpu) {   /* GE_UVSHADER=2: the vertex shader's maths, in C */
+                const float* q = gfx_uv_check_params[t];
+                float su = vi->u * q[0] - q[2], sv = vi->v * q[1] - q[3];
+                if (q[4] > 0.0f) {
+                    su = su - q[4] * floorf(su / q[4]) + q[6];
+                    if (q[8] > 0.0f && su > q[8]) su = q[8] - 0.5f;
+d3039 5
+a3043 19
+                if (q[5] > 0.0f) {
+                    sv = sv - q[5] * floorf(sv / q[5]) + q[7];
+                    if (q[9] > 0.0f && sv > q[9]) sv = q[9] - 0.5f;
+                }
+                su = (su * q[10] + q[11]) / q[12];
+                sv = (sv * q[10] + q[11]) / q[13];
+                const float cu = u / uv_tw[t], cv = v / uv_th[t];
+                const float err = std::max(fabsf(su - cu), fabsf(sv - cv)) /
+                                  std::max(1.0f, std::max(fabsf(cu), fabsf(cv)));
+                static unsigned n_chk, n_bad, n_wrap;
+                static float worst;
+                n_chk++;
+                if (q[4] > 0.0f || q[5] > 0.0f) n_wrap++;
+                if (err > worst) worst = err;
+                if (err > 1e-4f && n_bad++ < 10) {
+                    sysLogPrintf(LOG_NOTE, "UVSHADER: cpu (%f, %f) shader (%f, %f) raw (%f, %f)", cu, cv, su, sv, vi->u, vi->v);
+                }
+                if ((n_chk & 0x3ffff) == 0) {
+                    sysLogPrintf(LOG_NOTE, "UVSHADER: %u checked (%u wrapped), %u off by > 1e-4, worst %g", n_chk, n_wrap, n_bad, worst);
+a3044 3
+                buf_vbo[buf_vbo_len++] = vi->u;
+                buf_vbo[buf_vbo_len++] = vi->v;
+                continue;
+a3045 2
+            buf_vbo[buf_vbo_len++] = u / uv_tw[t];
+            buf_vbo[buf_vbo_len++] = v / uv_th[t];
+d3047 8
+a3054 2
+            if (tm & (1 << 2 * t)) {
+                buf_vbo[buf_vbo_len++] = uv_clamp_s[t];
+d3056 2
+a3057 2
+            if (tm & (1 << (2 * t + 1))) {
+                buf_vbo[buf_vbo_len++] = uv_clamp_t[t];
+d3061 5
+a3065 24
+        if (use_fog && packed && gfx_fog_vertex) {   /* gfx_opengl.cpp gfx_packed_fog */
+            const uint8_t f[4] = { rdp.fog_color.r, rdp.fog_color.g, rdp.fog_color.b, vi->fog };
+            memcpy(&buf_vbo[buf_vbo_len++], f, 4);
+        } else if (use_fog) {
+            buf_vbo[buf_vbo_len++] = gfx_u8_unit[rdp.fog_color.r];
+            buf_vbo[buf_vbo_len++] = gfx_u8_unit[rdp.fog_color.g];
+            buf_vbo[buf_vbo_len++] = gfx_u8_unit[rdp.fog_color.b];
+            buf_vbo[buf_vbo_len++] = FOG_N(vi) / 255.0f; // D540: see LoadedVertex.fog_n
+        }
+
+        if (packed) {
+            if (use_grayscale) {
+                memcpy(&buf_vbo[buf_vbo_len++], pk_gray, 4);
+            }
+            for (int j = 0; j < num_inputs; j++) {
+                if (pk_vtx[j]) {
+                    uint8_t c[4];
+                    gfx_input_rgba(comb, j, use_alpha, vi, w, c);
+                    memcpy(&buf_vbo[buf_vbo_len++], c, 4);
+                } else {
+                    memcpy(&buf_vbo[buf_vbo_len++], pk_const[j], 4);
+                }
+            }
+            continue;
+d3069 4
+a3072 4
+            buf_vbo[buf_vbo_len++] = gfx_u8_unit[rdp.grayscale_color.r];
+            buf_vbo[buf_vbo_len++] = gfx_u8_unit[rdp.grayscale_color.g];
+            buf_vbo[buf_vbo_len++] = gfx_u8_unit[rdp.grayscale_color.b];
+            buf_vbo[buf_vbo_len++] = gfx_u8_unit[rdp.grayscale_color.a]; // lerp interpolation factor (not alpha)
+d3132 3
+a3134 3
+                    buf_vbo[buf_vbo_len++] = gfx_u8_unit[color->r];
+                    buf_vbo[buf_vbo_len++] = gfx_u8_unit[color->g];
+                    buf_vbo[buf_vbo_len++] = gfx_u8_unit[color->b];
+d3136 1
+a3136 1
+                    buf_vbo[buf_vbo_len++] = gfx_u8_unit[color->a];
+d3155 1
+a3155 1
+        GFX_TRI(x, y, z);
+d3163 1
+a3163 1
+        GFX_TRI(x, y, z);
+d3171 1
+a3171 1
+        GFX_TRI(x, y, z);
+d3179 1
+a3179 1
+        GFX_TRI(x, y, z);
+a3369 5
+#if defined(PLATFORM_E7)
+            // E7 (D573): OS_K0_TO_PHYSICAL is the identity, so a base is
+            // already a live address (static data sits below 8 MB there)
+            segmentPointers[(offset >> 2) & 0xff] = data;
+#else
+a3370 1
+#endif
+a3522 20
+#if defined(PLATFORM_E7)
+    /* E7: the game reloads the same palettes all the time (~76 loads a frame
+     * in Dam), so the hash below is redone only when an entry changed */
+    uint32_t changed = 0;
+    uint32_t i = 0;
+    if ((((uintptr_t)src | (uintptr_t)dst) & 3) == 0) {
+        for (; i + 2 <= count; i += 2, src += 2, dst += 2) {   /* two entries at a time */
+            uint32_t c = *(const u32_any*)src;
+            __asm__("rev16 %0, %0" : "+r"(c));
+            changed |= *(u32_any*)dst ^ c;
+            *(u32_any*)dst = c;
+        }
+    }
+    for (; i < count; ++i, ++dst) {
+        const uint16_t c = PD_BE16(*src++);
+        changed |= (uint32_t)(*dst ^ c);
+        *dst = c;
+    }
+    if (changed) rdp.palette_hash = 0;   /* import_texture works it out when a CI8 texture needs it */
+#else
+a3542 1
+#endif
+a4052 1
+        d->near_f = (w < 0.0f ? 1 : 0) | (z + w - 1e-4f > 0.0f ? 0 : 2);
+d4054 1
+a4054 1
+        FOG_N_SET(d, gfx_fog_vertex ? d->fog : d->fog * w);
+a4058 33
+#if defined(PLATFORM_E7)
+    // E7 (D573): no KSEG0 mirror (0x80000000 is ROM space on the phone; the
+    // arena has one view, PORT_DRAM_K0_BASE == PORT_DRAM_V1_BASE), and
+    // OS_K0_TO_PHYSICAL is the identity (port/shim/PR/os.h). A rebuilt KSEG0
+    // value `OS_K0_TO_PHYSICAL(p) | 0x80000000` (title.c gun barrel, D58) is
+    // mapped back to the arena here.
+    //
+    // Host pointers overlap the N64 forms: the process heap's reservation
+    // (EPOCHEAPSIZE) spans 0x006xxxxx-0x0Dxxxxxx, i.e. segment refs 1-13.
+    // The game's own display lists point only at static data (< 0x01000000),
+    // the arena and the cart (its memory comes from the arena pools, never
+    // malloc), so an address with a segment nibble whose segment is set is a
+    // segment ref; anything else that lies in the process's memory is host.
+    if (w1 & 0x80000000u) {
+        const uintptr_t a = w1 & 0x7fffffffu;
+        if (a >= PORT_DRAM_V1_BASE && a < PORT_DRAM_V1_BASE + PORT_DRAM_SIZE)
+            return (void *)a;
+        if (a < PORT_DRAM_SIZE)
+            return (void *)(a + PORT_DRAM_V1_BASE);
+    }
+    {
+        const uintptr_t seg = (w1 >> 24) & 0xf;
+        if (w1 < 0x10000000u && seg && segmentPointers[seg]) {
+            // same offset rules as the generic paths below: seg 5 unmarked
+            // (full 24 bits), LSB-marked refs, then unmarked refs
+            const uintptr_t off = (seg != 5 && (w1 & 1)) ? (w1 & 0x00fffffeu) : (w1 & 0x00ffffffu);
+            return (void *)(segmentPointers[seg] + off);
+        }
+    }
+    if (e7MemIsHost(w1)) {
+        return (void *)w1;
+    }
+#endif
+a4126 3
+#if defined(PLATFORM_E7)
+        __builtin_prefetch(cmd + 8);
+#endif
+a4127 24
+#if defined(PLATFORM_E7)
+        /* bit 0: may change the state gfx_sp_tri1 caches (gfx_tsc), bit 1: the
+         * stored vertex copies of an indexed draw may be stale. Matrices, calls,
+         * returns and syncs change neither: a character sends a matrix per body
+         * part, and each made the next triangle work its material out again. */
+        static uint8_t op_effect[256];
+        if (!op_effect[G_SETCOMBINE]) {
+            memset(op_effect, 3, sizeof(op_effect));
+            op_effect[G_VTX] = op_effect[G_FLOATVTX_EXT] = op_effect[G_COL] = 2;
+            op_effect[(uint8_t)G_TRI4] = op_effect[(uint8_t)G_TRI1] = 0;
+            op_effect[G_MTX] = op_effect[(uint8_t)G_POPMTX] = op_effect[G_DL] = op_effect[(uint8_t)G_ENDDL] = 0;
+            op_effect[(uint8_t)G_RDPPIPESYNC] = op_effect[(uint8_t)G_RDPTILESYNC] = op_effect[(uint8_t)G_RDPLOADSYNC] = op_effect[(uint8_t)G_RDPFULLSYNC] = 0;
+        }
+        const unsigned eff = op_effect[opcode];
+        if (eff & 1) gfx_tri_dirty = true;
+        if (eff & 2) vtx_gen++;
+#else
+        /* D573: any command but a vertex load or a triangle may change the
+         * state gfx_sp_tri1 caches (gfx_tsc) */
+        if (opcode != G_VTX && opcode != (uint8_t)G_TRI4 && opcode != (uint8_t)G_TRI1 &&
+            opcode != G_FLOATVTX_EXT && opcode != G_COL) {
+            gfx_tri_dirty = true;
+        }
+#endif
+d4191 1
+a4191 1
+                GFX_TRI(C1(16, 8) / 10, C1(8, 8) / 10, C1(0, 8) / 10);
+a4611 1
+    gfx_tri_dirty = true; /* D573: new frame, new GL state */
+a4638 5
+#if defined(PLATFORM_E7)
+    /* depth with the colour: a tile-based GPU does both for free here, and
+     * the game's own depth clear (G_CLEAR_DEPTH_EXT) then finds it clean */
+    gfx_rapi->clear_framebuffer(true, true);
+#else
+a4639 1
+#endif
+a4738 1
+    gfx_tri_dirty = true; /* D573: the cached combiner is about to be freed */
+file port/include/pc_protos.h
+base ee377ee021d2f2d1a8e5ab75ee6d92365e3fe5f3f8e9cdea5305c61a8a0732f4
+result c1b905a631c76a96801a4f1067f07e2314515f3d9e5d208c581988e0d02ed669
+d34 1
+a34 4
+/* D573: the Nokia E7 (ARM, ILP32) needs this header too. Pointer returns are
+ * already 32-bit there, but f32/f64 returns are not: under softfp an implicit
+ * `int f()` reads a float result as an int. See also the E7 block below. */
+#if defined(PORT) && (defined(__x86_64__) || defined(PLATFORM_E7)) && !defined(__cplusplus)
+d485 1
+a485 24
+#if defined(PLATFORM_E7)
+/* D573: GE's <math.h> keeps its prototypes under `#if 0`. On x86-64 GCC knows
+ * the C99 maths functions as builtins, so their implicit uses still get the
+ * real signature; the Symbian GCC (no C99 libm in its target description)
+ * does not, and an implicit `int ceilf()` passes the float argument as a
+ * double and reads the float result as an int (portRoomPoolScale returned
+ * ~2^30 and boss.c's room pool request trapped in mempAllocBytesInBank).
+ * Full prototypes, compatible with Open C's libm and the decomp's own
+ * definitions (math_asinfacosf.c, math_atan2f.c, libultra gu sinf/cosf). */
+float ceilf(float); float floorf(float); float fabsf(float); float sqrtf(float);
+float roundf(float); float truncf(float); float fmodf(float, float);
+float powf(float, float); float expf(float); float logf(float); float log10f(float);
+float sinf(float); float cosf(float); float tanf(float); float atanf(float);
+float asinf(float); float acosf(float); float atan2f(float, float);
+float ldexpf(float, int); float frexpf(float, int *); float hypotf(float, float);
+double ceil(double); double floor(double); double fabs(double); double sqrt(double);
+double round(double); double trunc(double); double fmod(double, double);
+double pow(double, double); double exp(double); double log(double); double log10(double);
+double sin(double); double cos(double); double tan(double); double atan(double);
+double atan2(double, double); /* asin/acos: the game has its own (math_asinacos.c) */
+double ldexp(double, int); double hypot(double, double);
+#endif
+
+#endif /* PORT && (__x86_64__ || PLATFORM_E7) && !__cplusplus */
+file port/include/platform.h
+base 7fb1a0f8131c00a51e518600a45eb7f4ec914f29e5a3c80df3d4fe4f60ead52d
+result 01b326ab48607c72938f1cea5703efc22a3d7ce1aa4575ec6662e4f7d9f03bef
+d15 1
+a15 7
+#if defined(__SYMBIAN32__) || defined(PLATFORM_E7)
+  /* Nokia E7 / Symbian^3 (e7/): Open C, 32-bit ARMv6, Qt frontend; also the
+   * headless ARMv6 Linux profile build of it (e7/prof, PLATFORM_E7 + E7PROF) */
+  #ifndef PLATFORM_E7
+    #define PLATFORM_E7 1
+  #endif
+#elif defined(_WIN32) || defined(_WIN64)
+a45 7
+#elif defined(PLATFORM_E7)
+  /* E7: not a constructor. Symbian runs static constructors before Open C's
+   * libc is set up (Qt's startup calls __crt0 right before main), and these
+   * config registrations call into libc (snprintf). They are called at the
+   * top of main() instead (port/src/main.c, the e7Ctor_* wrappers). */
+  #define PD_CONSTRUCTOR __attribute__((used))
+  #define PD_EXPORT __attribute__((visibility("default")))
+file port/include/portaddr.h
+base c5ebd15a37509444b9bb7d94051da142027811b9cb1d637f1690fb906a89b016
+result fd390c4fa627179d51770ff65996c6a4fc6e690cbd918acdbe045d173cd7fe21
+a22 18
+/* The N64 cart address the .z64 is mapped at (romdata.c) and that the
+ * absolute asset symbols (port/src/romassets_*.s) point into. The E7 build
+ * moves it next to its arena (-DPORT_CART_BASE, relocated romassets copy;
+ * e7/CMakeLists.txt) because the phone can't map 0x10000000. */
+#ifndef PORT_CART_BASE
+#define PORT_CART_BASE     0x10000000UL
+#endif
+
+/* Sidecar flavour (D573): the converters' pointer-width layout of the ROM
+ * data. x86-64 reads data/pcmodels-<r>/ and pccg-<r>/; a 32-bit host (the
+ * Nokia E7, ILP32 like the N64) reads the `--abi ilp32` output in
+ * pcmodels-<r>-ilp32/ and pccg-<r>-ilp32/. */
+#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ == 4
+#define PORT_SIDECAR_SUFFIX "-ilp32"
+#else
+#define PORT_SIDECAR_SUFFIX ""
+#endif
+
+file port/shim/PR/gbi.h
+base 8b05e7ec8799bf966f205dcaa199ea27fc15c88bf35f35a1c118277027439ada
+result 795e1df6df265268bd57419a08ac475c69f1ae1b075b666e0d69ea9aefa53d52
+a67 1
+#if UINTPTR_MAX > 0xFFFFFFFFu
+a68 3
+#endif
+    /* D573: on ILP32 (E7) w0 is 32 bits, so addr follows at bit 32 and
+     * the Gfx stays 8 bytes; the padding above exists only on LP64. */
+d86 1
+a86 1
+    unsigned char   rest[2 * sizeof(uintptr_t) - 4]; /* bytes 4-15 (4-7 on ILP32, D573) */
+file port/shim/PR/os.h
+base 54a922b9ef7d67c6581f29cf2d42a1ba880300414d78e98087ece02cf8c96cbe
+result 93f524f08d516c9bce2cdf2d26c8489b890b92b7f5b18620d5058a675817031b
+a34 7
+#    if defined(PLATFORM_E7)
+/* E7 (D573): 32-bit host, every pointer fits a GBI word, so "physical" is
+ * the live pointer itself. The small-offset form would collide with the
+ * phone's own low addresses (process data at 0x00400000); fast3d tells host
+ * pointers and N64 segment refs apart with the process's chunk map. */
+#    define OS_K0_TO_PHYSICAL(x) ((u32)(unsigned long)(x))
+#    else
+a35 1
+#    endif
+file port/src/audio.c
+base d7a08d7134550928fc7be873f99385a6d045a8eee571503a3d4e06541ed5b1c7
+result 5c8bd17eab25d493f0deaa6be9648334e46e1fc57d594e6fae63f879adb541a9
+a464 5
+
+#ifdef PLATFORM_E7
+/* E7: PD_CONSTRUCTOR is no constructor there (port/include/platform.h) */
+void e7Ctor_audioConfigInit(void) { audioConfigInit(); }
+#endif
+file port/src/config.c
+base 6ebdeba0d6c433e8e98efcf6485e8c16a292e2edac2c825ca225803aa7d1cabe
+result 3758facf510316c84e13052ebbfcdab3ef964ee70b9736b907d9626ab04496ac
+a464 5
+
+#ifdef PLATFORM_E7
+/* E7: PD_CONSTRUCTOR is no constructor there (port/include/platform.h) */
+void e7Ctor_configDebugInit(void) { configDebugInit(); }
+#endif
+file port/src/crash.c
+base 4b6840743e1ae837d22262805b2cdffb9bbde4af19586fc4c28d133bd3303d68
+result beb0d6aaf4ee35ac6f649b4a5bbfff2d074d658847c8b2d99c3134de08cec623
+d517 1
+a517 13
+#elif defined(PLATFORM_E7)
+
+#include "../../e7/e7_diag.h"
+
+/* E7: Symbian has no POSIX signals or backtrace(); a panic ends the process
+ * and the kernel logs it. Thread dumps (D38 watchdog) go to the log. */
+void crashDumpThreads(const unsigned long *tids, const char **names, int count)
+{
+    for (int i = 0; i < count; i++)
+        e7DumpThread(tids ? tids[i] : 0ul, (names && names[i]) ? names[i] : "?");
+}
+
+#endif /* PLATFORM_WINDOWS / PLATFORM_LINUX / PLATFORM_E7 */
+file port/src/dram.c
+base aea26093ce6e3a13e3cf9205de1045335b55ed3c5541240da430595f47a7faa7
+result b4af30ad84b15eb5717e994fce15d661fd33b2a5442a7c85fc8a9cf4024fee5d
+d53 1
+a53 3
+#if defined(PLATFORM_E7)
+#include "../../e7/e7_mem.h"
+#elif defined(PLATFORM_WINDOWS)
+d67 1
+a67 10
+#if defined(PLATFORM_E7)
+    /* E7: one view only. The KSEG0 address 0x80000000 is ROM space on the
+     * phone, so the E7 build sets PORT_DRAM_K0_BASE == PORT_DRAM_V1_BASE and
+     * the game's `x | 0x80000000` rebuilds go through PORT_K0() (PR/os.h). */
+    void *v1 = e7MemCommitAt(DRAM_V1_BASE, DRAM_SIZE);
+    if (v1 != (void *)DRAM_V1_BASE) {
+        sysFatalError("dram: could not commit DRAM at %p", (void *)DRAM_V1_BASE);
+    }
+    return v1;
+#elif defined(PLATFORM_WINDOWS)
+file port/src/input.c
+base fa4f97b98c222e7167bfe3c95f47beef364934e235f9c750c3431c04ab5b76a2
+result 0ae89bf46b5971a0bc97a965966f4a75e79e73d422508185ee9f9c0688e7820d
+a801 8
+#if defined(PLATFORM_E7)
+/* The Qt host has no SDL window. Use the same capture state as inputUpdate. */
+int inputE7RelativeMouseActive(void)
+{
+    return s_appRelative == 1;
+}
+#endif
+
+a1045 8
+/* The game's own pitch is flight-style (+stick_y looks down, see the mouse
+ * code). On the E7 the pad looks where the stick points, as the mouse and
+ * touch do, and "Invert look" gives the N64's way. */
+#if defined(PLATFORM_E7)
+#define PAD_LOOK_NEGATE (!padLookInvertY)
+#else
+#define PAD_LOOK_NEGATE (padLookInvertY)
+#endif
+a1639 13
+#if defined(PLATFORM_E7)
+/* E7 perf line (port/src/libultra.c): does a look drag reach the camera
+ * while the touch stick moves the player. Counted per pad-1 poll in a level. */
+static unsigned s_e7Polls, s_e7Move, s_e7LookApplied, s_e7Both, s_e7NoGrab;
+static int s_e7LookThisPoll;
+void e7InputStats(char *buf, int len)
+{
+    snprintf(buf, len, "input: %u polls in a level, moving %u, look applied %u, both %u | "
+             "pointer not captured %u", s_e7Polls, s_e7Move, s_e7LookApplied, s_e7Both, s_e7NoGrab);
+    s_e7Polls = s_e7Move = s_e7LookApplied = s_e7Both = s_e7NoGrab = 0;
+}
+#endif
+
+a1651 3
+#if defined(PLATFORM_E7)
+        if (slotPlayer() != NULL && current_menu == GE_MENU_RUN_STAGE) s_e7NoGrab++;
+#endif
+a1725 3
+#ifdef PLATFORM_E7
+    [IA_FIRE]   = "Mouse 1,Space",   /* D573: the E7 keyboard has no mouse; touch Fire sends Mouse 1 */
+#else
+a1726 1
+#endif
+a2690 3
+#if defined(PLATFORM_E7)
+                    if (fabs(hipEdx) > 0.01 || fabs(hipDyLook) > 0.01) s_e7LookThisPoll = 1;
+#endif
+d2807 1
+a2807 1
+            if (PAD_LOOK_NEGATE) rys = -rys;
+d2831 1
+a2831 1
+            if (PAD_LOOK_NEGATE) ry = -ry;
+a2983 10
+#if defined(PLATFORM_E7)
+    if (idx == 0 && slotPlayer() != NULL && current_menu == GE_MENU_RUN_STAGE) {
+        s_e7Polls++;
+        const int mv = sx || sy || (button & (GE_CONT_C | GE_CONT_D | GE_CONT_E | GE_CONT_F));
+        if (mv) s_e7Move++;
+        if (s_e7LookThisPoll) s_e7LookApplied++;
+        if (mv && s_e7LookThisPoll) s_e7Both++;
+    }
+    s_e7LookThisPoll = 0;
+#endif
+a3255 10
+#ifdef PLATFORM_E7
+/* D573: on the E7 the phone's own vibra motor is the Rumble Pak of a player 1
+ * without a pad (touch/keyboard; common/e7vibra in nokia-e7, linked into
+ * the Qt frontend). The game sets rumble strength by switching the motor on
+ * and off in a pattern; e7vibra measures that duty. Input.RumbleScale is its
+ * strength. A pad (e7/e7_pad.h) rumbles through the normal path below. */
+void e7vibra_config(int enabled, int strength);
+void e7vibra_motor(int on);
+#endif
+
+a3257 3
+#ifdef PLATFORM_E7
+    if (idx == 0) return 1;
+#endif
+a3269 8
+#ifdef PLATFORM_E7
+    if (idx == 0 && !slotPad(0)) {
+        const int on = gRumbleScale > 0.f && strength > 0.f;
+        if (on) e7vibra_config(1, (int)(gRumbleScale * 100.f + 0.5f));
+        e7vibra_motor(on);
+        return;
+    }
+#endif
+a3295 3
+#ifdef PLATFORM_E7
+    e7vibra_motor(0);
+#endif
+a3972 5
+
+#ifdef PLATFORM_E7
+/* E7: PD_CONSTRUCTOR is no constructor there (port/include/platform.h) */
+void e7Ctor_inputConfigInit(void) { inputConfigInit(); }
+#endif
+file port/src/libultra.c
+base 96655e44c4c86991ba0b6ce7033be5f26f287fc98bf5db9af34a5b40fad15096
+result a4e23aae8f9187e6653fc4520a33af1b5edf89f5018773c766353e467d5ccac5
+a34 4
+#if defined(PLATFORM_E7)
+#include "../../e7/e7_diag.h"
+#endif
+
+a54 13
+#if defined(PLATFORM_E7) && !defined(E7PROF)
+/* E7: this file's mutexes are fast locks (e7/e7_fastlock.h). An Open C mutex
+ * pair costs ~68 us and the queues and osSetIntMask take ~300 a game frame. */
+#include "../../e7/e7_fastlock.h"
+#define pthread_mutex_t        E7FastLock
+#undef  PTHREAD_MUTEX_INITIALIZER
+#define PTHREAD_MUTEX_INITIALIZER { 0 }
+#define pthread_mutex_init     e7fl_init
+#define pthread_mutex_lock     e7fl_lock
+#define pthread_mutex_unlock   e7fl_unlock
+#define pthread_cond_wait      e7fl_cond_wait
+#define pthread_cond_timedwait e7fl_cond_timedwait
+#endif
+a171 3
+    void *volatile waitMq; /* heartbeat aid: queue this thread blocks on now */
+    void *volatile waitRa; /* ... and the game call site of that wait */
+    volatile int waitSend; /* 1 = blocked sending (queue full) */
+a212 14
+/* Heartbeat aid: remember where a game thread is blocked (cleared on wake). */
+static void portNoteWait(void *mq, void *ra, int send)
+{
+    pthread_t self = pthread_self();
+    for (int i = 0; i < PORT_MAX_THREADS; ++i) {
+        if (g_pt[i].os && g_pt[i].started && pthread_equal(g_pt[i].th, self)) {
+            g_pt[i].waitSend = send;
+            g_pt[i].waitRa = ra;
+            g_pt[i].waitMq = mq;
+            return;
+        }
+    }
+}
+
+d236 1
+a236 2
+                "  T%d(id=%d) os=%p entry_rel=%p started=%d exited=%d "
+                "%s mq=%p from=%p",
+d239 1
+a239 3
+                t->started, t->exited,
+                t->waitMq ? (t->waitSend ? "SEND-WAIT" : "RECV-WAIT") : "running",
+                t->waitMq, t->waitRa);
+a279 4
+#if defined(PLATFORM_E7)
+    e7ThreadPriority(40);   /* the VI clock: above the scheduler it drives */
+    e7CpuRegister("vi");
+#endif
+a378 7
+#elif defined(PLATFORM_E7)
+    pt->tid = e7ThreadId();   /* Symbian thread id: e7DumpThread reads its registers */
+    e7ThreadPriority(pt->os->priority);   /* N64 preemption order (e7_diag.cpp) */
+    {
+        static const char *const cpuNames[6] = { "rmon", "idle", "sched", "game", "audio", "tlb" };   /* OSId */
+        e7CpuRegister(pt->id >= 0 && pt->id < 6 ? cpuNames[pt->id] : "other");
+    }
+a523 13
+#if defined(PLATFORM_E7)
+    /* E7: a registered queue is found without the lock. Entries are never
+     * removed, and g_pqCount grows only after the entry is complete (below;
+     * one core, so the compiler barrier there is enough). */
+    {
+        static PortQueue *s_last;
+        PortQueue *l = s_last;
+        if (l && l->os == mq) return l;
+        const int n = *(volatile int *)&g_pqCount;
+        for (int i = 0; i < n; ++i)
+            if (g_pq[i].os == mq) return s_last = &g_pq[i];
+    }
+#endif
+d534 1
+a534 1
+    PortQueue *pq = &g_pq[g_pqCount];
+a538 2
+    __asm__ __volatile__("" ::: "memory");
+    g_pqCount++;
+a597 1
+        portNoteWait(mq, __builtin_return_address(0), 1);
+a598 1
+        portNoteWait(NULL, NULL, 0);
+a663 1
+        portNoteWait(mq, __builtin_return_address(0), 0);
+a664 1
+        portNoteWait(NULL, NULL, 0);
+a1249 86
+#if defined(PLATFORM_E7)
+/* E7 perf line every 120 frames: where a frame's time goes on the phone.
+ * run = display list -> GL calls (fast3d's CPU T&L + driver), swap =
+ * videoEndFrame (blocks while the GPU is behind), gap = the time between
+ * frames outside the render (waiting for the game thread). */
+static struct { uint64_t last, run, swap, gap, worst; int n; } s_e7perf;
+void e7GlPerfReport(int frames, char *out, int len);   /* e7/e7_glproc.c */
+void e7fe_audio_stats(char *buf, int len);             /* e7/qt/main.cpp */
+static unsigned s_yields, s_heldDone;   /* RSP yield counters (osSpTaskYield) */
+void e7_touch_stats(char *buf, int len);               /* e7/e7_input.cpp */
+void e7InputStats(char *buf, int len);                 /* port/src/input.c */
+void e7FlushReport(int frames, char *buf, int len);    /* fast3d/gfx_pc.cpp */
+extern uint64_t e7PresentUs[3];                        /* e7/gfx_e7.cpp */
+extern s32 g_StageNum;                                /* src/boss.c */
+extern int e7Testing(void);                            /* e7/e7_diag.cpp */
+extern int e7GlTimed(void);                            /* e7/e7_glproc.c */
+void e7fe_perf_line(const char *line);                 /* e7/qt/main.cpp */
+/* perf.log, every 120 frames. "draw" is the display list with its GL calls;
+ * until 4.7.13 the line called draw + overlay + swap "run", and its "swap" was
+ * an empty function, so those numbers cannot be compared with these. */
+void e7TuneFrame(unsigned wallUs, unsigned cpuUs);     /* port/fast3d/gfx_opengl.cpp */
+static void e7PerfFrame(uint64_t t0, uint64_t t1, uint64_t t2, unsigned cpu0)
+{
+    static int per = 120, mode = -1;   /* frames per report; the speed test's mode (e7_diag.h) */
+    static const char *const modeName[4] = { "TEST normal ", "TEST finish ", "TEST tiny ", "TEST nodraw " };
+    static int hist[4];   /* frame intervals: <= 40, <= 60, <= 100, more ms */
+    if (s_e7perf.last) {
+        const uint64_t iv = t2 - s_e7perf.last;
+        s_e7perf.gap += t0 > s_e7perf.last ? t0 - s_e7perf.last : 0;
+        if (iv > s_e7perf.worst) s_e7perf.worst = iv;
+        hist[iv <= 40000 ? 0 : iv <= 60000 ? 1 : iv <= 100000 ? 2 : 3]++;
+        s_e7perf.run += t1 - t0;
+        s_e7perf.swap += t2 - t1;
+        if (++s_e7perf.n == per) {
+            const uint64_t tot = s_e7perf.run + s_e7perf.swap + s_e7perf.gap;
+            const uint64_t present = e7PresentUs[0] + e7PresentUs[1] + e7PresentUs[2];
+            char l[720], part[640];
+            snprintf(l, sizeof(l), "%sstage %d frame %d: %.1f fps | draw %.1f gpuwait %.1f overlay %.1f swap %.1f "
+                     "game %.1f ms | hist %d %d %d %d worst %.0f ms",
+                     mode >= 0 ? modeName[mode] : "", (int)g_StageNum, g_framesRendered, per * 1e6 / (double)(tot ? tot : 1),
+                     (double)(s_e7perf.run + s_e7perf.swap - present) / (per * 1e3), e7PresentUs[0] / (per * 1e3),
+                     e7PresentUs[1] / (per * 1e3), e7PresentUs[2] / (per * 1e3), s_e7perf.gap / (per * 1e3),
+                     hist[0], hist[1], hist[2], hist[3], s_e7perf.worst / 1e3);
+            e7fe_perf_line(l);
+            e7FlushReport(per, part, sizeof(part));
+            snprintf(l, sizeof(l), "  %s", part);
+            e7fe_perf_line(l);
+            e7fe_audio_stats(part, sizeof(part));
+            snprintf(l, sizeof(l), "  %s | RSP yields for audio %u (frame done while yielded %u)",
+                     part, s_yields, s_heldDone);
+            e7fe_perf_line(l);
+            e7CpuReport(part, sizeof(part));
+            snprintf(l, sizeof(l), "  %s", part);
+            e7fe_perf_line(l);
+            if (e7Testing()) {
+                e7SystemCpuReport(part, sizeof(part));
+                snprintf(l, sizeof(l), "  %s", part);
+                e7fe_perf_line(l);
+                mode = e7TestNext();
+                per = mode >= 0 ? 60 : 120;
+            }
+            if (e7GlTimed()) {
+                e7GlPerfReport(per, part, sizeof(part));
+                snprintf(l, sizeof(l), "  gl: %s", part);
+                e7fe_perf_line(l);
+                e7_touch_stats(part, sizeof(part));
+                snprintf(l, sizeof(l), "  %s", part);
+                e7fe_perf_line(l);
+                e7InputStats(part, sizeof(part));
+                snprintf(l, sizeof(l), "  %s", part);
+                e7fe_perf_line(l);
+            }
+            s_yields = s_heldDone = 0;
+            memset(hist, 0, sizeof(hist));
+            e7PresentUs[0] = e7PresentUs[1] = e7PresentUs[2] = 0;
+            s_e7perf.run = s_e7perf.swap = s_e7perf.gap = s_e7perf.worst = 0;
+            s_e7perf.n = 0;
+        }
+    } else {
+        e7PresentUs[0] = e7PresentUs[1] = e7PresentUs[2] = 0;
+    }
+    s_e7perf.last = t2;
+    e7TuneFrame((unsigned)(t2 - t0), e7ThreadCpuUs() - cpu0);   /* with the swap: the driver may leave work for it */
+}
+#endif
+
+a1252 3
+#if defined(PLATFORM_E7)
+    const unsigned cpu0 = e7ThreadCpuUs();
+#endif
+a1255 3
+#if defined(PLATFORM_E7)
+    const uint64_t t1 = sysGetMicroseconds();
+#endif
+a1257 7
+#if defined(PLATFORM_E7)
+    e7PerfFrame(t0, t1, g_lastFrameUs, cpu0);
+#endif
+#if defined(PLATFORM_E7)
+    /* no log writes in play: perf.log has the frame times */
+    if (++g_framesRendered <= 5)
+#else
+a1258 1
+#endif
+a1281 17
+#if defined(PLATFORM_E7)
+/* E7: RSP yield. sched.c yields the running gfx task when audio is due
+ * (__scHandleRetrace -> __scYield) and runs the audio task once the RSP
+ * interrupt says it stopped. On the host the gfx task "held the RSP" until
+ * the whole frame was rendered -- 70-150 ms on the phone -- so the game made
+ * audio only once per rendered frame (40-60% of real time at 12 fps: the
+ * sound broke up). Now a yield is reported at once while the frame keeps
+ * rendering on the Qt thread: the audio task runs, the scheduler restarts the
+ * yielded gfx task (osSpTaskStartGo with the same display list = resume, not
+ * a second render), and its SP/DP done events are posted when the frame is
+ * presented -- or at the resume, if it finished while yielded. */
+static int s_spOwned;          /* the in-flight gfx task holds the RSP (sched's view) */
+static Gfx *s_yieldedDl;       /* yielded, not yet resumed */
+static int s_yieldReport;      /* osSpTaskYielded answer for the yield SP event */
+static int s_doneHeld;         /* the yielded frame finished before its resume */
+#endif
+
+a1317 36
+#if defined(PLATFORM_E7)
+/* E7: the GLES2 context belongs to the Qt main thread (e7/qt), so there is no
+ * worker thread: osSpTaskStartGo queues the display list exactly as for the
+ * D481 worker, and the frontend's frame loop calls this on the main thread.
+ * Returns 1 if a frame was rendered. Same completion protocol as
+ * portRenderWorker (SP/DP events posted after the frame is presented). */
+int portRenderWorkerPoll(void)
+{
+    pthread_mutex_lock(&s_rwLock);
+    Gfx *dl = s_rwTask;
+    pthread_mutex_unlock(&s_rwLock);
+    if (dl == NULL || videoQuitRequested())
+        return 0;
+
+    /* test switch: an "e7slowrender" file in the data folder adds 70 ms per
+     * frame, phone-like render times in the emulator (RSP yield paths) */
+    static int slow = -1;
+    if (slow < 0) { FILE *f = fopen("e7slowrender", "r"); slow = f != NULL; if (f) fclose(f); }
+    if (slow) sysSleep(70000);
+
+    portRenderGfxTask(dl);
+
+    pthread_mutex_lock(&s_rwLock);
+    s_rwTask = NULL;
+    const int post = s_spOwned;   /* yielded: the resume posts the done events */
+    if (post) s_spOwned = 0; else s_doneHeld = 1;
+    pthread_cond_broadcast(&s_rwCond);
+    pthread_mutex_unlock(&s_rwLock);
+    if (post) {
+        portPostEventForce(OS_EVENT_SP);
+        portPostEventForce(OS_EVENT_DP);
+    }
+    return 1;
+}
+#endif
+
+a1319 4
+#if defined(PLATFORM_E7)
+    s_rwMode = 1;   /* frames go to the Qt main thread (portRenderWorkerPoll) */
+    return 1;
+#endif
+a1368 18
+#if defined(PLATFORM_E7)
+        if (s_yieldedDl != NULL && s_yieldedDl == (Gfx *)t->t.data_ptr) {
+            /* resume of the yielded frame: it never stopped rendering */
+            s_yieldedDl = NULL;
+            const int done = s_doneHeld;
+            s_doneHeld = 0;
+            s_spOwned = !done;
+            pthread_mutex_unlock(&s_rwLock);
+            if (done) {
+                s_heldDone++;
+                portPostEventForce(OS_EVENT_SP);
+                portPostEventForce(OS_EVENT_DP);
+            }
+            return;
+        }
+        s_spOwned = 1;
+        s_doneHeld = 0;
+#endif
+a1391 25
+#if defined(PLATFORM_E7)
+void osSpTaskYield(void)
+{
+    pthread_mutex_lock(&s_rwLock);
+    const int yield = s_rwTask != NULL && s_spOwned;
+    if (yield) {
+        s_spOwned = 0;
+        s_yieldedDl = s_rwTask;
+        s_yieldReport = 1;
+        s_yields++;
+    }
+    pthread_mutex_unlock(&s_rwLock);
+    if (yield)
+        portPostEventForce(OS_EVENT_SP);   /* "the RSP stopped": __scHandleRSP */
+}
+OSYieldResult osSpTaskYielded(OSTask *t)
+{
+    (void)t;
+    pthread_mutex_lock(&s_rwLock);
+    const int r = s_yieldReport;
+    s_yieldReport = 0;
+    pthread_mutex_unlock(&s_rwLock);
+    return r;
+}
+#else
+a1393 1
+#endif
+a1589 3
+#if defined(PLATFORM_E7)
+    return e7ThreadId();   /* one quick kernel call */
+#else
+a1590 1
+#endif
+file port/src/main.c
+base a0d89bc8c7adbb75ed7d0d868ad36f09b414d9b110052f76199a707aa3e59ec8
+result bfe366f352ba9eec64ca3c1aeb1671801ae05043a49cc1ad09dec7d861945550
+a36 1
+#include "portaddr.h"      /* PORT_CART_BASE */
+a125 8
+#ifdef PLATFORM_E7
+void e7Ctor_audioConfigInit(void);
+void e7Ctor_configDebugInit(void);
+void e7Ctor_videoConfigInit(void);
+void e7Ctor_inputConfigInit(void);
+void e7Ctor_overlayConfigInit(void);
+#endif
+
+a127 9
+#ifdef PLATFORM_E7
+    /* the PD_CONSTRUCTOR config registrations (port/include/platform.h),
+     * before anything reads the ini */
+    e7Ctor_audioConfigInit();
+    e7Ctor_configDebugInit();
+    e7Ctor_videoConfigInit();
+    e7Ctor_inputConfigInit();
+    e7Ctor_overlayConfigInit();
+#endif
+d231 1
+a231 1
+                (unsigned)PORT_CART_BASE, romdataGetRomSize());
+a263 6
+
+#if defined(PLATFORM_E7)
+    /* E7: the Qt frontend (e7/qt) owns the main thread's loop: it pumps input
+     * and renders the queued frames (portRenderWorkerPoll). */
+    return 0;
+#endif
+file port/src/mixer.c
+base 2fd790196e92311f8be008fdd807f0dd061390ca453e8ec6bc226d4d5ef3717a
+result 59b449c7826c9e3fafecdce7b81af0474dc61941859aa75bb8e087be06cf6166
+a69 5
+#if defined(PLATFORM_E7) && defined(__arm__)
+    s32 r;
+    __asm__("ssat %0, #16, %1" : "=r"(r) : "r"(v) : "cc");   /* ARMv6 */
+    return (s16)r;
+#else
+a72 1
+#endif
+a74 18
+#if defined(PLATFORM_E7)
+/* E7: out += in * gain, the constant-gain half of aEnvMixerImpl for one
+ * channel. The sample order between the channels does not matter: the four
+ * destination buffers are separate and never the source. */
+static void mixerAddScaled(s16 *out, const s16 *in, s32 gain, u32 n)
+{
+    if (gain == 0) return;   /* e.g. a voice without reverb */
+    for (; n >= 4; n -= 4, in += 4, out += 4) {
+        const s32 a = out[0] + ((in[0] * gain) >> 15), b = out[1] + ((in[1] * gain) >> 15);
+        const s32 c = out[2] + ((in[2] * gain) >> 15), d = out[3] + ((in[3] * gain) >> 15);
+        out[0] = mixerClamp16(a); out[1] = mixerClamp16(b);
+        out[2] = mixerClamp16(c); out[3] = mixerClamp16(d);
+    }
+    for (; n > 0; n--, in++, out++) *out = mixerClamp16(*out + ((*in * gain) >> 15));
+}
+static int mixerOverlap(const s16 *a, const s16 *b, u32 n) { return a < b + n && b < a + n; }
+#endif
+
+a232 18
+#if defined(PLATFORM_E7)
+            {   /* the triangular sum below, unrolled */
+                const s16 *p = tbl[0], *q = tbl[1];
+                const s32 q0 = q[0], q1 = q[1], q2 = q[2], q3 = q[3], q4 = q[4], q5 = q[5], q6 = q[6];
+                const s32 a = ins[0], b = ins[1], c = ins[2], d = ins[3], e = ins[4], f = ins[5], g = ins[6];
+                const s32 x = prev2, y = prev1;
+                out[0] = mixerClamp16((p[0] * x + q0 * y + (a << 11)) >> 11);
+                out[1] = mixerClamp16((p[1] * x + q1 * y + (b << 11) + q0 * a) >> 11);
+                out[2] = mixerClamp16((p[2] * x + q2 * y + (c << 11) + q1 * a + q0 * b) >> 11);
+                out[3] = mixerClamp16((p[3] * x + q3 * y + (d << 11) + q2 * a + q1 * b + q0 * c) >> 11);
+                out[4] = mixerClamp16((p[4] * x + q4 * y + (e << 11) + q3 * a + q2 * b + q1 * c + q0 * d) >> 11);
+                out[5] = mixerClamp16((p[5] * x + q5 * y + (f << 11) + q4 * a + q3 * b + q2 * c + q1 * d + q0 * e) >> 11);
+                out[6] = mixerClamp16((p[6] * x + q6 * y + (g << 11) + q5 * a + q4 * b + q3 * c + q2 * d + q1 * e + q0 * f) >> 11);
+                out[7] = mixerClamp16((p[7] * x + q[7] * y + ((s32)ins[7] << 11) + q6 * a + q5 * b + q4 * c + q3 * d + q2 * e + q1 * f + q0 * g) >> 11);
+                out += 8;
+                continue;
+            }
+#endif
+d475 1
+a475 41
+#if defined(PLATFORM_E7)
+    {
+        int apart = 1;
+        for (j = 0; j < 2; j++) {
+            apart = apart && !mixerOverlap(in, dry[j], nsamples) && !mixerOverlap(in, wet[j], nsamples) &&
+                    !mixerOverlap(dry[0], wet[j], nsamples) && !mixerOverlap(dry[1], wet[j], nsamples);
+        }
+        apart = apart && !mixerOverlap(dry[0], dry[1], nsamples) && !mixerOverlap(wet[0], wet[1], nsamples);
+        /* the volume moves in steps of `rate` until it reaches its target; the
+         * ramp goes one sample at a time below, the steady rest in one go */
+        for (i = 0; i < nsamples; i++) {
+            int steady = apart;
+            for (j = 0; j < 2; j++) {
+                t[j] += rate[j];
+                if ((rate[j] <= 0 && t[j] <= tgt[j]) || (rate[j] > 0 && t[j] >= tgt[j])) {
+                    t[j] = tgt[j];
+                    rate[j] = 0;
+                }
+                if (rate[j] != 0 || t[j] != tgt[j]) steady = 0;
+            }
+            const s32 vl = t[0] >> 16, vr = t[1] >> 16, x = in[i];
+            const s32 g0 = mixerClamp16((vl * voldry + 0x4000) >> 15), g1 = mixerClamp16((vr * voldry + 0x4000) >> 15);
+            const s32 g2 = mixerClamp16((vl * volwet + 0x4000) >> 15), g3 = mixerClamp16((vr * volwet + 0x4000) >> 15);
+            if (steady) {
+                mixerAddScaled(dry[0] + i, in + i, g0, nsamples - i);
+                mixerAddScaled(dry[1] + i, in + i, g1, nsamples - i);
+                mixerAddScaled(wet[0] + i, in + i, g2, nsamples - i);
+                mixerAddScaled(wet[1] + i, in + i, g3, nsamples - i);
+                break;
+            }
+            dry[0][i] = mixerClamp16(dry[0][i] + ((x * g0) >> 15));
+            dry[1][i] = mixerClamp16(dry[1][i] + ((x * g1) >> 15));
+            wet[0][i] = mixerClamp16(wet[0][i] + ((x * g2) >> 15));
+            wet[1][i] = mixerClamp16(wet[1][i] + ((x * g3) >> 15));
+        }
+        i = nsamples;
+    }
+#else
+    i = 0;
+#endif
+    for (; i < nsamples; i++) {
+file port/src/optionsoverlay.c
+base 5c82bc5f874f5d3094a40230f458f46e3612d2fdbaa0a8ae77515e5ee6e6b583
+result 109540ba4f9e374ef0a8e9afbf21eb2edbd7a52fc8302fdc1bdc4eaead747351
+a133 9
+#ifdef PLATFORM_E7
+/* D573: the Nokia E7 touch controls (e7/e7_input.cpp registers E7.Touch.*) */
+static const char *const kTouchMode[] = { "Off", "Auto", "Always", NULL };
+static const char *const kTouchSide[] = { "Stick left", "Stick right", NULL };
+/* e7/qt/main.cpp: fixed screen brightness while in front (0 = the light sensor) */
+static const char *const kBrightness[] = { "Auto", "Low", "Mid", "High", NULL };
+void e7_touch_edit(void);
+void e7_touch_reset_layout(void);
+#endif
+a268 4
+#ifdef PLATFORM_E7
+    /* D573: below 1.0x is the speed lever here; only guards have detail levels */
+    { .key="Video.LodDistance", .label="Guard detail distance", .kind=ROW_SLIDER, .step=25, .uiMin=25, .uiMax=200 },
+#else
+a269 1
+#endif
+a288 13
+#ifdef PLATFORM_E7
+    /* D573: the E7's look is a touch drag fed in as the mouse, so the touch
+     * controls share this page */
+    { .key="__HdrMouse", .label="TOUCH & MOUSE", .kind=ROW_HEADER },
+    { .key="E7.Touch.Mode", .label="Touch buttons", .kind=ROW_ENUM, .step=1, .names=kTouchMode },
+    { .key="E7.Touch.Opacity", .label="Touch opacity", .kind=ROW_SLIDER, .step=10, .unit="%" },
+    { .key="E7.Touch.Size", .label="Touch button size", .kind=ROW_SLIDER, .step=10, .unit="%" },
+    { .key="E7.Touch.Mirror", .label="Touch layout", .kind=ROW_ENUM, .step=1, .names=kTouchSide },
+    { .key="__E7TouchMove", .label="Move touch buttons", .kind=ROW_ACTION },
+    { .key="__E7TouchReset", .label="Reset touch layout", .kind=ROW_ACTION },
+    { .key="E7.Brightness", .label="Screen brightness", .kind=ROW_ENUM, .step=1, .names=kBrightness },
+    SEP(E7Touch),
+#else
+a289 1
+#endif
+a1712 10
+#ifdef PLATFORM_E7
+        if (!strcmp(r->key, "__E7TouchMove")) {    /* D573: the frontend closes the menu */
+            if (dir > 0) e7_touch_edit();
+            break;
+        }
+        if (!strcmp(r->key, "__E7TouchReset")) {
+            if (dir > 0) { e7_touch_reset_layout(); configSave(); }
+            break;
+        }
+#endif
+d2019 1
+a2019 4
+    { "Input.RumbleScale", 0.5 },
+#ifdef PLATFORM_E7
+    { "E7.Touch.Mode", 1 }, { "E7.Touch.Opacity", 70 }, { "E7.Touch.Size", 100 }, { "E7.Touch.Mirror", 0 },
+#endif       /* = gRumbleScale (0.5f), D401 */
+a2034 4
+#ifdef PLATFORM_E7
+    { "Video.DrawDistance",        100 },
+    { "Video.LodDistance",          50 },
+#else
+d2036 1
+a2037 2
+#endif
+    { "Video.FogDistance",         100 },  /* 1.0x = N64 fog (D540) */
+d3072 1
+a3072 5
+    if (isArmRow(r) || isBackRow(r) || r->hub
+#ifdef PLATFORM_E7
+        || (r->kind == ROW_ACTION && !strncmp(r->key, "__E7", 4))   /* D573: touch rows are actions too */
+#endif
+        ) {
+a4244 5
+
+#ifdef PLATFORM_E7
+/* E7: PD_CONSTRUCTOR is no constructor there (port/include/platform.h) */
+void e7Ctor_overlayConfigInit(void) { overlayConfigInit(); }
+#endif
+file port/src/pccg.c
+base 5a6b17dcd3fb9df28a8d30fa0cf5db4cfb11c78569766d3a01405faf1de78029
+result 6e1589c01ab4de17e937edb93cb6367f8b772e58369224c6985f0f1eb156a96b
+a30 1
+#include "portaddr.h"       /* PORT_SIDECAR_SUFFIX */
+d92 1
+a92 1
+    snprintf(rel, sizeof(rel), "pccg-%s" PORT_SIDECAR_SUFFIX "/pccg.bin", region);
+d101 1
+a101 1
+    snprintf(rel, sizeof(rel), "pccg-%s" PORT_SIDECAR_SUFFIX "/manifest.csv", region);
+file port/src/pcmodels.c
+base 288253a7ba212f02d330b90ea2bf9e466fa29a6b76c62ac124eb75eb3b99725a
+result d1f10326714d48fb8ed6d88d01593aeda53d168eeeffe6580da2cbee8b6862d6
+a38 1
+#include "portaddr.h"       /* PORT_CART_BASE, PORT_SIDECAR_SUFFIX */
+d47 1
+a47 1
+#define PCMODES_CART_BASE     ((u32)PORT_CART_BASE)
+d100 1
+a100 1
+    snprintf(rel, sizeof(rel), "pcmodels-%s" PORT_SIDECAR_SUFFIX "/pcmodels.bin", region);
+d109 1
+a109 1
+    snprintf(rel, sizeof(rel), "pcmodels-%s" PORT_SIDECAR_SUFFIX "/manifest.csv", region);
+file port/src/romconvert.c
+base 187e894f7d6345a782a76306bd6f4446ad2d1c1fceb1fe6dc3751055e8afd4b5
+result 99902baa2f3bf7431f753eb08fcc3788e0ce501da75e785f5b082223e8c104b6
+a158 8
+#elif defined(PLATFORM_E7)
+/* E7: no processes to spawn. The sidecars are made on a PC (ge007-convert)
+ * and copied next to the ROM (e7/README.md); a missing one stops the boot. */
+static int rcRunConverter(const char *exePath, const char *rom, const char *out)
+{
+    (void)exePath; (void)rom; (void)out;
+    return -1;
+}
+file port/src/romdata.c
+base 85b0889ca478c862d1ff192647cacb911ea12e501271fc33d5116ce3403e1053
+result 3031b2a113c11d6cff856de79b4790e433b8bc3742a86304ee80ceb14e7e7da4
+a34 2
+#elif defined(PLATFORM_E7)
+  #include "../../e7/e7_mem.h"
+d54 1
+a54 2
+#include "portaddr.h"
+#define CART_BASE   ((u32)PORT_CART_BASE)   /* 0x10000000 except on E7 */
+d372 1
+a372 10
+#if defined(PLATFORM_E7)
+            /* E7: commit pages at the cart address inside the reserved chunk
+             * window (e7/e7_mem.cpp); there is no usable heap fallback. */
+            if (e7MemCommitAt(CART_BASE, maplen) == (void *)(uintptr_t)CART_BASE)
+                return romdataFinishCartMap(tok, img, sideTotal, cgTotal);
+            sysLogPrintf(LOG_ERROR, "romdataInit: could not commit 0x%08X+%u "
+                         "for the ROM; aborting boot", CART_BASE, maplen);
+            free(img);
+            return -1;
+#elif defined(PLATFORM_WINDOWS)
+d445 1
+a445 3
+#if defined(PLATFORM_E7)
+        /* the chunk lives until the process exits */
+#elif defined(PLATFORM_WINDOWS)
+d764 3
+a766 7
+         * offset into the pointer and zero-extend it. D573: on ILP32 (E7)
+         * the pointer is a u32 at d+20 (stride 24, the N64 layout); take the
+         * field's real offset and width so the write never lands on the
+         * next glyph. */
+        *(u32 *)(d + ROMDATA_OFFSEXP(struct fontchar, pixeldata)) = o;
+        if (sizeof(((struct fontchar *)0)->pixeldata) == 8)
+            *(u32 *)(d + ROMDATA_OFFSEXP(struct fontchar, pixeldata) + 4) = 0;
+a815 20
+/* D573: the image takes the HOST pointer width. Every pointer-dependent offset
+ * below is derived from AF_P: on x86-64 (AF_P == 8) the values are the D37
+ * ones; on a 32-bit host (the Nokia E7, ILP32 like the N64) they are the
+ * N64 offsets, i.e. the image is the ROM layout with little-endian fields.
+ * e7/e7_layout_check.c pins them to the libaudio structs at compile time. */
+#define AF_P           ((u32)sizeof(void *))
+#define AF_FILE_ARR    AF_P                         /* ALBankFile.bankArray */
+#define AF_BANK_PERC   8u                           /* ALBank.percussion */
+#define AF_BANK_ARR    (8u + AF_P)                  /* ALBank.instArray */
+#define AF_INST_ARR    16u                          /* ALInstrument.soundArray */
+#define AF_SND_KEYMAP  AF_P                         /* ALSound.keyMap */
+#define AF_SND_WAVE    (2u * AF_P)                  /* ALSound.wavetable */
+#define AF_SND_PAN     (3u * AF_P)                  /* ALSound.samplePan */
+#define AF_SND_SIZE    (AF_P == 8 ? 32u : 16u)
+#define AF_WT_LEN      AF_P                         /* ALWaveTable.len */
+#define AF_WT_TYPE     (AF_P + 4u)                  /* ALWaveTable.type */
+#define AF_WT_LOOP     (AF_P == 8 ? 16u : 12u)      /* waveInfo.{adpcm,raw}Wave.loop */
+#define AF_WT_BOOK     (AF_WT_LOOP + AF_P)          /* waveInfo.adpcmWave.book */
+#define AF_WT_SIZE     (AF_P == 8 ? 32u : 20u)
+
+d857 1
+a857 2
+/* Zero-extended image-relative offset into a host pointer slot (8 bytes on
+ * x86-64, 4 on ILP32). */
+d861 1
+a861 2
+    if (AF_P == 8)
+        c->dst[off + 4] = c->dst[off + 5] = c->dst[off + 6] = c->dst[off + 7] = 0;
+d1016 1
+a1016 1
+    u32 n = afReserve(c, AF_WT_SIZE);
+d1021 3
+a1023 3
+    afWr32(c, n + AF_WT_LEN, (u32)len);
+    c->dst[n + AF_WT_TYPE] = type;
+    c->dst[n + AF_WT_TYPE + 1] = c->src[o + 9]; /* flags: identity */
+d1025 2
+a1026 2
+        afWrPtr(c, n + AF_WT_LOOP, afPtr(c, loop));
+        afWrPtr(c, n + AF_WT_BOOK, afPtr(c, book));
+d1028 1
+a1028 1
+        afWrPtr(c, n + AF_WT_LOOP, afPtr(c, loop));
+d1068 1
+a1068 1
+    u32 n = afReserve(c, AF_SND_SIZE);
+d1073 5
+a1077 5
+    afWrPtr(c, n + AF_SND_KEYMAP, afPtr(c, km));
+    afWrPtr(c, n + AF_SND_WAVE, afPtr(c, wt));
+    c->dst[n + AF_SND_PAN] = c->src[o + 12]; /* pan/volume/flags: identity */
+    c->dst[n + AF_SND_PAN + 1] = c->src[o + 13];
+    c->dst[n + AF_SND_PAN + 2] = c->src[o + 14];
+d1116 1
+a1116 1
+    u32 n = afReserve(c, AF_INST_ARR + AF_P * (u32)scount);
+d1125 1
+a1125 1
+        afWrPtr(c, n + AF_INST_ARR + AF_P * i, afPtr(c, soff));
+d1153 1
+a1153 1
+    u32 n = afReserve(c, AF_BANK_ARR + AF_P * (u32)icount);
+d1161 1
+a1161 1
+    afWrPtr(c, n + AF_BANK_PERC, afPtr(c, perc));
+d1164 1
+a1164 1
+        afWrPtr(c, n + AF_BANK_ARR + AF_P * i, afPtr(c, ioff));
+d1189 1
+a1189 1
+    afReserve(c, AF_FILE_ARR + AF_P * (u32)c->bankCount);
+d1201 1
+a1201 1
+            afWrPtr(c, AF_FILE_ARR + AF_P * (u32)i, afPtr(c, off));
+file port/src/system.c
+base 2df874cd9eb59d0cd1458a24336b57e618d15e8f6bdfafee3b5f276a3d87bca6
+result f185f71daabf53974d8cbc0a2a6caddd3c2c26bbfdd108b118731bc3e941c682
+a87 16
+#if defined(PLATFORM_E7)
+/* E7: no console. The log goes to ge007.log in the data folder (the working
+ * directory, see e7/qt/main.cpp), started fresh each run, one flushed line
+ * per message so a crash keeps everything before it. */
+#include <pthread.h>
+static FILE *s_e7Log;
+static void e7LogOpen(void) { s_e7Log = fopen("ge007.log", "w"); }
+static FILE *e7Log(void)
+{
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, e7LogOpen);
+    return s_e7Log ? s_e7Log : stderr;
+}
+#define stderr e7Log()
+#endif
+
+a92 25
+#if defined(PLATFORM_E7)
+    {
+        /* one write per line: the game's threads log concurrently */
+        char line[1024];
+        int n = snprintf(line, sizeof(line), "[%s] ", tags[level]);
+        va_start(ap, fmt);
+        vsnprintf(line + n, sizeof(line) - n - 1, fmt, ap);
+        va_end(ap);
+        fprintf(stderr, "%s\n", line);
+        fflush(stderr);
+        /* to the media, not just the file server's cache: a phone reset
+         * (the GPU driver, an out-of-memory) loses everything unsynced.
+         * Errors and warnings at once, the rest at most every 500 ms (the
+         * input log writes lines per frame). */
+        if (s_e7Log) {
+            static uint64_t lastSync;
+            const uint64_t now = sysGetMicroseconds();
+            if (level <= LOG_WARNING || now - lastSync >= 500000) {
+                fsync(fileno(s_e7Log));
+                lastSync = now;
+            }
+        }
+        return;
+    }
+#endif
+a150 2
+#elif defined(PLATFORM_E7)
+    return -1;   /* E7: no fork/exec; restart-to-apply is not offered there */
+d285 1
+a285 5
+#if defined(PLATFORM_E7)
+        /* E7: the frontend makes the data folder (E:\\data\\GoldenEye, ROM,
+         * sidecars, saves, ge007.ini) the working directory. */
+        snprintf(out, sizeof(out), "%s", path + 3);
+#elif defined(PLATFORM_WINDOWS)
+file port/src/video.c
+base f700fd298fcbbad1fbf294f9e0d1ae4394d341f3040230e7f64751e950dc4b26
+result aa17c62e5fb20fa59776ab64fede2bca93bbd9753383958dbcb08e99b3f59656
+a69 3
+#ifdef PLATFORM_E7   /* the phone: the N64's authored distances (half the geometry of 2.0x) */
+static int cfgDrawDistance      = 100;
+#else
+a70 1
+#endif
+a72 3
+#ifdef PLATFORM_E7
+static int cfgLodDistance         = 50;  /* D573: guards (the models with detail levels) simplify at half the N64 distance */
+#else
+a73 1
+#endif
+d573 1
+a573 1
+    configRegisterInt("Video.DefaultsRev", &cfgDefaultsRev, 0, 2);               /* D546 */
+a714 9
+#ifdef PLATFORM_E7
+    /* D573, once: the old default 1.0x becomes 0.5x; a value chosen later stays */
+    if (cfgDefaultsRev >= 2) return;
+    if (cfgLodDistance == 100) { cfgLodDistance = 50; changed++; }
+    sysLogPrintf(LOG_INFO, "video: defaults rev 2 (E7): LodDistance=%d (%d changed)", cfgLodDistance, changed);
+    cfgDefaultsRev = 2;
+    configSave();
+    return;
+#endif
+a770 4
+#ifdef PLATFORM_E7
+    { "Video.DrawDistance",        100, 100 },
+    { "Video.LodDistance",         100,  50 },
+#else
+d772 1
+a773 2
+#endif
+    { "Video.FogDistance",         100, 100 },   /* D540: N64 fog in both presets */
+a1521 5
+
+#ifdef PLATFORM_E7
+/* E7: PD_CONSTRUCTOR is no constructor there (port/include/platform.h) */
+void e7Ctor_videoConfigInit(void) { videoConfigInit(); }
+#endif
+file src/game/bg.c
+base be0861eb48cd41511eddc115a99eb300477f14ff84278b465aea78917d4457d1
+result 17afde14de094dad637ce10fbb45790f0f88971d8b5b70ebe885cf28ee621641
+a345 6
+#ifdef PORT
+    /* D573: the original ends the walk at the next datum in .data
+     * (&g_BgCurrentRoom, 20 bytes after the array on the N64); the ARM/GNU
+     * link order puts other data between, so the walk ran off the array. */
+    end = ptr + sizeof(specialportalarray);
+#else
+a346 1
+#endif
+file src/game/bondview2.c
+base bb3273fddff3425d0d961bef3b25d5d8537ffcec2572566f8b68ac4c7cb4daeb
+result 0185edde81cf11e20367a0b9120de941752ff97adc4f5da9ca024f3cbc3fa7d4
+a1147 8
+#ifdef PORT
+    /* D573 (porting-notes D8 class, D189 instance): the loop below writes and
+     * the spline reads pointbuf[0..11]. On the N64 the two extra floats land
+     * in unused frame space; GCC's ARM frame puts the caller's saved
+     * registers there (geprof: bondviewFrozenCameraTick faulted on r4 =
+     * 0x450c5b5d, a float). Same values, in bounds. */
+    f32 pointbuf[12];
+#else
+a1148 1
+#endif
+file src/game/image_bank.c
+base 56c3e40443a07d33224483a325b4b7f81bd3dbde4a0d548ebac4fbcadd96c26a
+result 6f5925921d68109e9a3fa2b4e366d87d910c95c03577a518e36c2f6a513c8c84
+d181 1
+a181 1
+#if defined(__x86_64__) || defined(PLATFORM_E7) /* D573: E7 takes the host path */
+file src/game/initunk_005450.c
+base 3a3ebbcc97ba95d3a7e9ad52cfd9dc58bec87114197133d7859b0fa6fa27f423
+result 626a1694699647f8ef479c7ef0497319c661fbbeb2a70f2087f452e610c5b12b
+d41 1
+a41 1
+#if defined(__x86_64__) || defined(PLATFORM_E7) /* D573: E7 takes the host path */
+file src/game/loadobjectmodel.c
+base 0c6291a6deb16edd220091891fd98fdec296c4e82eccf146548691b3fc6b7ab8
+result 32f78f6af075b07283f00c1a43b07768fe77dc1cc178b60e995dc723e561befd
+d49 1
+a49 58
+#if defined(PORT) && defined(PLATFORM_E7)
+    /* D573: on ILP32 (Nokia E7) pointers stay 4 bytes, so the Usetup*Z
+     * converter (tools_pc/d88_propdefs.py, ilp32 mode) keeps every propDef
+     * record at its serialized N64 word count and only byte-swaps fields.
+     * The walk stride is that ROM-verified count (PROPDEF_N64_WORDS):
+     * the N64 table below, except OBJECTIVE_COPY_ITEM, whose `#if 1`
+     * literal says 1 where the record is 3 words (as on the PC arm). */
+    switch (pdef->type)
+    {
+        case PROPDEF_OBJECTIVE_END:
+        case PROPDEF_OBJECTIVE_NULL:
+        case PROPDEF_END:                               return 1;
+        case PROPDEF_DOOR_SCALE:
+        case PROPDEF_OBJECTIVE_DESTROY_OBJECT:
+        case PROPDEF_OBJECTIVE_COMPLETE_CONDITION:
+        case PROPDEF_OBJECTIVE_FAIL_CONDITION:
+        case PROPDEF_OBJECTIVE_COLLECT_OBJECT:
+        case PROPDEF_OBJECTIVE_DEPOSIT_OBJECT:          return 2;
+        case PROPDEF_LINK:
+        case PROPDEF_GUARD_ATTRIBUTE:
+        case PROPDEF_OBJECTIVE_COPY_ITEM:               return 3;
+        case PROPDEF_SWITCH:
+        case PROPDEF_TAG:
+        case PROPDEF_OBJECTIVE_START:
+        case PROPDEF_OBJECTIVE_PHOTOGRAPH:
+        case PROPDEF_OBJECTIVE_ENTER_ROOM:
+        case PROPDEF_WATCH_MENU_OBJECTIVE_TEXT:
+        case PROPDEF_LOCK_DOOR:                         return 4;
+        case PROPDEF_OBJECTIVE_DEPOSIT_OBJECT_IN_ROOM:
+        case PROPDEF_SAFE_ITEM:                         return 5;
+        case PROPDEF_GUARD:
+        case PROPDEF_CAMERAPOS:                         return 7;
+        case PROPDEF_RENAME:                            return 10;
+        case PROPDEF_PROP:
+        case PROPDEF_ALARM:
+        case PROPDEF_RACK:
+        case PROPDEF_HAT:
+        case PROPDEF_GAS_RELEASING:
+        case PROPDEF_GLASS:
+        case PROPDEF_SAFE:                              return 32;
+        case PROPDEF_KEY:
+        case PROPDEF_MAGAZINE:                          return 33;
+        case PROPDEF_COLLECTABLE:
+        case PROPDEF_ARMOUR:                            return 34;
+        case PROPDEF_TINTED_GLASS:                      return 37;
+        case PROPDEF_VEHICHLE:                          return 44;
+        case PROPDEF_AMMO:
+        case PROPDEF_AIRCRAFT:                          return 45;
+        case PROPDEF_AUTOGUN:                           return 54;
+        case PROPDEF_TANK:                              return 56;
+        case PROPDEF_CCTV:                              return 59;
+        case PROPDEF_DOOR:
+        case PROPDEF_MONITOR:                           return 64;
+        case PROPDEF_MULTI_MONITOR:                     return 149;
+        default:
+            return sizeof(PropDefHeaderRecord) / 4;
+    }
+#elif defined(PORT)
+file src/game/objecthandler.c
+base 75882b64c61cb4494b2d937a5a764111a295690502e3bc783cf21785d7b81cfd
+result 78ae886173450145fa3c26473a10eae6bff2ac7d9c00948234e63495705c2fea
+d7 1
+a7 1
+#if defined(__x86_64__) || defined(PLATFORM_E7) /* D573: E7 takes the host path */
+file src/game/objecthandler.h
+base 2067fa1aa36efcf9b3a83bd63ca5ca725537c87cc3da18b3f1cd4092b11375e7
+result 2978e05bec091ad71e6a5a69d9c62d13ca3b6a3d3e2114441c4850391a4b7c6f
+d19 1
+a19 1
+#if defined(PORT) && !defined(PLATFORM_E7) /* D573: the E7 (ILP32) Model is the N64 layout, so the N64 slot structs pun correctly */
+file src/memp.c
+base 8b219b04030dd017d8cbfcbbfc049807097afc1559608bee21b213f0fd528c0e
+result 07bb635eeb3d946747400817720d4a74dff4ab4bfea33b928d61bee25feeb6a8
+d76 1
+a76 1
+#if defined(__x86_64__) || defined(PLATFORM_E7) /* D573: E7 takes the D36/D37 host path */
+file src/music.c
+base 7a65c2cd1d02c2d8ef175ed991bbb67896d7ac2f6a8e724d5efa3df23b21a564
+result 03cc673f703bda003a9f8296a3daae924e95fb87e5a1e40c79b4039d316b71e3
+d55 1
+a55 1
+#if defined(__x86_64__) || defined(PLATFORM_E7) /* D573: E7 takes the D36/D37 host path */
+d688 1
+a688 1
+#if defined(__x86_64__) || defined(PLATFORM_E7) /* D573: E7 takes the D36/D37 host path */
+d711 1
+a711 1
+#if defined(__x86_64__) || defined(PLATFORM_E7) /* D573: E7 takes the D36/D37 host path */
+file tools_pc/d43_emit.py
+base c33ce99cfd7bb714d14e4cc7fb521b793fca76b741d9e5659b890988fd31bc48
+result 63b7eb3178a9337a80203151ebefc4c453e7faed66b3de8eefbdc9bc2bdda9b2
+d38 2
+a39 7
+# D573: --abi ilp32 emits the 32-bit little-endian flavour (Nokia E7: ARM
+# EABI lays structs out exactly like MIPS o32). The image keeps the N64 layout
+# byte for byte (4-byte pointers, 8-byte Gfx slots); only the fields are
+# byte-swapped, so no relayout, remap or buffer-growth checks apply.
+ILP32 = False
+for a in sys.argv[1:]:
+    if a == "--check-only":
+d41 2
+a42 6
+    elif a in ("ntsc-final", "pal-final", "jpn-final"):
+        REGION = a
+    elif a in ("--abi=ilp32", "ilp32"):
+        ILP32 = True
+if "--abi" in sys.argv:
+    ILP32 = sys.argv[sys.argv.index("--abi") + 1] == "ilp32"
+d45 1
+a45 1
+OUT_DIR = f"data/pcmodels-{REGION}" + ("-ilp32" if ILP32 else "")
+a292 2
+    if ILP32:
+        return process_ilp32(name, src, D, NS, NT, placed, seq)
+a710 103
+
+# ------------------------------------------------ D573: ILP32 flavour -------
+# N64 field offsets of every record (the same fields the x86-64 emit pass
+# converts, read from its src offsets): 'p' = 32-bit pointer / u32 / s32 /
+# f32 (all a plain 4-byte swap here), 'h' = u16/s16. Bytes not listed (s8,
+# padding, runtime-only fields, Vtx colour/normal) are copied raw.
+ILP32_REC = {
+    1:  [("h", 0), ("h", 2), ("p", 4), ("h", 8), ("h", 0xA), ("h", 0xC)],
+    2:  [("p", 0), ("p", 4), ("p", 8), ("h", 0xC), ("h", 0xE), ("h", 0x10),
+         ("h", 0x12), ("p", 0x14), ("p", 0x18)],
+    4:  [("p", 0), ("p", 4), ("p", 8), ("p", 0xC), ("h", 0x10)],
+    8:  [("p", 0), ("p", 4), ("p", 8), ("h", 0xC)],
+    9:  [("p", 4 * i) for i in range(8)] + [("h", 0x22)],
+    10: [("p", 4 * i) for i in range(7)],
+    12: [("p", 4 * i) for i in range(8)] + [("h", 0x20)],
+    13: [("p", 4 * i) for i in range(7)],
+    15: [("p", 4 * i) for i in range(7)],
+    18: [("p", 0), ("h", 4)],
+    21: [("p", 0), ("p", 4), ("p", 8), ("h", 0xC), ("h", 0xE), ("p", 0x10)],
+    22: [("p", 0), ("p", 4), ("p", 8)],
+    23: [("h", 0)],
+    24: [("p", 0), ("p", 4), ("p", 8), ("h", 0xC), ("h", 0xE), ("p", 0x10),
+         ("p", 0x14), ("h", 0x18), ("h", 0x1A)],
+}
+ILP32_REC[3] = ILP32_REC[2]
+
+def process_ilp32(name, src, D, NS, NT, placed, seq):
+    buf = bytearray(src)
+    done = set()   # byte offsets already swapped (shared GDLs / vtx stay single-swapped)
+    def sw(o, n):
+        if o in done or o + n > D:
+            if o + n > D:
+                errors.append(f"{name}: ilp32 field {o:#x}+{n} past D {D:#x}")
+            return
+        done.add(o)
+        buf[o:o + n] = src[o:o + n][::-1]
+
+    for i in range(NS):
+        sw(4 * i, 4)                        # switch table: node VMAs
+    for i in range(NT):
+        sw(4 * NS + 12 * i, 4)              # texconfig id (rest raw, as on PC)
+
+    gdls = []
+    for (no, op) in placed:
+        sw(no, 2)                           # ModelNode.Opcode
+        for f in (4, 8, 0xC, 0x10, 0x14):   # Data Parent Next Prev Child
+            sw(no + f, 4)
+        d = be32o(src, no + 4)
+        if op not in ILP32_REC:
+            errors.append(f"{name}: unknown opcode {op} at {no:#x}")
+            continue
+        for kind, f in ILP32_REC[op]:
+            sw(d + f, 4 if kind == "p" else 2)
+        if op in (4, 24):
+            gdls += [be32o(src, d), be32o(src, d + 4)]
+        elif op == 22:
+            gdls.append(be32o(src, d + 8))
+        # vertex arrays
+        if op == 4:
+            nv = bu16(src, d + 0x10); vo = be32o(src, d + 0xC)
+            if vo and not nv:
+                # zero-count array: runs to the next placed object (PC layout rule)
+                nxt = min((o for o in set(x for x, _ in placed) | set(gdls) if o > vo), default=D)
+                nv = (nxt - vo) // 16
+            if vo:
+                for k in range(nv):
+                    for f in range(0, 12, 2):
+                        sw(vo + 16 * k + f, 2)
+        elif op == 24:
+            nv = be16(src, d + 0xC); ncv = be16(src, d + 0xE)
+            vo = be32o(src, d + 8); cvo = be32o(src, d + 0x10); puo = be32o(src, d + 0x14)
+            if nv and vo:
+                for k in range(nv):
+                    for f in range(0, 12, 2):
+                        sw(vo + 16 * k + f, 2)
+            if ncv and cvo:
+                for k in range(ncv):
+                    q = cvo + 16 * k
+                    for f in (0, 2, 4, 6, 0xC, 0xE):
+                        sw(q + f, 2)
+                    sw(q + 8, 4)            # LinkedTo (seg-5 VMA)
+            if nv and puo:
+                for k in range(nv):
+                    sw(puo + 2 * k, 2)      # D120 PointUsage chain
+        elif op == 22:
+            nv = struct.unpack_from(">i", src, d)[0]; vo = be32o(src, d + 4)
+            if nv and vo:
+                for k in range(4 * nv):     # D303: count is arms (quads)
+                    for f in range(0, 12, 2):
+                        sw(vo + 16 * k + f, 2)
+
+    # GDLs: Gfx is {u32 w0; u32 w1} on ILP32 -> swap both words of every slot
+    for g in set(x for x in gdls if x):
+        end = gdl_end(src, D, g)
+        o = g
+        while o + 8 <= end:
+            sw(o, 4); sw(o + 4, 4)
+            o += 8
+
+    co = zlib.compressobj(6, zlib.DEFLATED, -15)
+    comp = b"\x11\x72" + co.compress(bytes(buf)) + co.flush()
+    results[name] = dict(C=len(comp), D=D, Dn64=D, S=0, Bpc=D, Bn64=D, Pest=D,
+                         comp=comp if not CHECK_ONLY else None, NS=NS, NT=NT)
+file tools_pc/d69_emit.py
+base 6dc0ef81d21bc7d4050c02a646387e8816259440e4edf0b13d3d4a7b8de85fcb
+result f2612d0d72cd00da541375c03896aebd8b7fad8382ac26ff6d055306dab5f2f7
+d50 2
+a51 15
+# D573: --abi ilp32 emits the 32-bit little-endian flavour (Nokia E7: ARM
+# EABI lays structs out exactly like MIPS o32). Pointers stay 4 bytes, so
+# nothing grows: the portal table keeps its 8-byte records, the stan prefix
+# has no pad and its room-offset slots stay 4 bytes (portal_delta ==
+# array_delta == 0); only the fields are byte-swapped. Output goes to
+# data/pccg-<region>-ilp32 (port/include/portaddr.h PORT_SIDECAR_SUFFIX).
+ILP32 = False
+for a in sys.argv[1:]:
+    if a in ("ntsc-final", "pal-final", "jpn-final"):
+        REGION = a
+    elif a in ("--abi=ilp32", "ilp32"):
+        ILP32 = True
+if "--abi" in sys.argv:
+    ILP32 = sys.argv[sys.argv.index("--abi") + 1] == "ilp32"
+PSZ = 4 if ILP32 else 8   # host pointer size
+d54 1
+a54 1
+OUT_DIR = f"data/pccg-{REGION}" + ("-ilp32" if ILP32 else "")
+d141 1
+a141 3
+    # 16B/record on PC vs 8B on N64; ILP32 keeps 8B records (D573)
+    PREC = 2 * PSZ   # pointer + 4 u8 (+ pad to pointer alignment)
+    portal_delta = (PREC - 8) * (n_portals + 1)
+d269 6
+a274 10
+        if ILP32:
+            # D573: N64 layout -- {u32 offset_portal; u8 x4} in 8 bytes
+            out[pc_pos + 4:pc_pos + 8] = bytes((cr1, cr2, cb1, cb2))
+        else:
+            out[pc_pos + 4:pc_pos + 8] = b"\x00\x00\x00\x00"
+            out[pc_pos + 8] = cr1
+            out[pc_pos + 9] = cr2
+            out[pc_pos + 10] = cb1
+            out[pc_pos + 11] = cb2
+            out[pc_pos + 12:pc_pos + 16] = b"\x00\x00\x00\x00"
+d276 1
+a276 1
+        pc_pos += PREC
+d279 1
+a279 1
+    assert pc_pos == h2 + PREC * (n_portals + 1)
+d331 1
+a331 2
+    # (PSZ + PSZ*(N+1)) - (4 + 4*(N+1)); 0 on ILP32 (D573: no pad, 4B slots)
+    array_delta = (PSZ - 4) * (N + 2)
+d333 1
+a333 1
+    assert new_tiledata_start == PSZ + PSZ * (N + 1)
+d337 2
+a338 3
+    if PSZ == 8:
+        out[4:8] = b"\x00\x00\x00\x00"  # PC pointer-alignment pad
+    p = PSZ
+d345 2
+a346 3
+        if PSZ == 8:
+            out[p + 4:p + 8] = b"\x00\x00\x00\x00"
+        p += PSZ
+file tools_pc/d88_emit.py
+base c9a275a74c4fb8f382e4b523755469ae4a9d6e036348c81f955e1e4fe49f6d02
+result 1602939f48eb4c6af74df85b4e92be92607c3bc88ba95c8c0733ed73dd2b1f35
+a89 6
+# D573: --abi ilp32 emits the 32-bit little-endian flavour (Nokia E7: ARM
+# EABI lays structs out exactly like MIPS o32). Nothing grows -- header,
+# tables, propDefs and intro keep their N64 offsets -- so the file is
+# converted in place, field by field; appends to data/pccg-<region>-ilp32
+# (run d69_emit.py --abi ilp32 first).
+ILP32 = False
+a92 4
+    elif _a in ("--abi=ilp32", "ilp32"):
+        ILP32 = True
+if "--abi" in sys.argv:
+    ILP32 = sys.argv[sys.argv.index("--abi") + 1] == "ilp32"
+d95 1
+a95 1
+OUT_DIR = f"data/pccg-{REGION}" + ("-ilp32" if ILP32 else "")
+d326 1
+a326 2
+            propdefs_pc, _n64len, _pclen = convert_propdefs(src, pd_start, pd_end,
+                                                            ilp32=ILP32)
+a330 4
+    if ILP32:
+        return emit_usetup_ilp32(src, H, GROW_TABLES, intro_recs, leaves,
+                                 regions, propdefs_pc)
+
+a488 57
+    return bytes(out)
+
+def emit_usetup_ilp32(src, H, GROW_TABLES, intro_recs, leaves, regions,
+                      propdefs_pc):
+    """D573: ILP32 (E7) emit -- every region keeps its N64 offset and size;
+    swap fields in place. Byte streams (strings, AI opcode streams, gaps)
+    stay as copied; the same runtime-only slots the PC emit zeroes are
+    zeroed here (PadRecord.stan)."""
+    out = bytearray(src)
+
+    def sw32(o):
+        out[o:o + 4] = bswap32_bytes(be32(src, o))
+
+    def sw16(o):
+        out[o:o + 2] = src[o + 1:o + 2] + src[o:o + 1]
+
+    for i in range(10):                      # header: 10 x u32 offset
+        sw32(4 * i)
+
+    for fn, starts, term, oldsz, _newsz in GROW_TABLES:
+        if term is None:
+            continue
+        for so in starts + [term]:
+            if fn in ("pads", "boundpads"):
+                for k in range(9):           # pos/up/look
+                    sw32(so + 4 * k)
+                sw32(so + 0x24)              # plink offset
+                out[so + 0x28:so + 0x2c] = b"\x00\x00\x00\x00"  # stan: runtime
+                if fn == "boundpads":
+                    for k in range(6):       # bbox
+                        sw32(so + 0x2c + 4 * k)
+            elif fn == "patrolpaths":
+                sw32(so)                     # waypoints offset
+                sw16(so + 6)                 # len (ID/isLoop bytes stay)
+            else:                            # all-u32 records
+                for k in range(oldsz // 4):
+                    sw32(so + 4 * k)
+
+    for (o, t) in intro_recs:
+        for k in range(INTRO_SZ[t] // 4):
+            if t == 6 and k == 7:            # lang1c: u16[2], keep order (D88.6)
+                sw16(o + 28)
+                sw16(o + 30)
+            else:
+                sw32(o + 4 * k)
+
+    for start, (kind, end) in leaves.items():
+        if kind == 's32arr':
+            for o in range(start, end, 4):
+                sw32(o)
+
+    for (start, end, kind, _meta) in regions:
+        if kind == 'propdefs':
+            assert len(propdefs_pc) == end - start, (len(propdefs_pc), end - start)
+            out[start:end] = propdefs_pc
+
+    assert len(out) == len(src)
+file tools_pc/d88_propdefs.py
+base dfe63bb23d6ae4876832c14d2e0c70ca8d7bb4c20851750462ba6495a103f45d
+result 374864ef2f6b90ab4cfbe87f00dfc546a4c8c0044504c6d10a80b85c4054b867
+d372 1
+a372 93
+# ------------------------------------------------------------- ILP32 (D573) ---
+# 32-bit little-endian hosts (Nokia E7: ARM EABI == MIPS o32 struct layout):
+# pointers stay 4 bytes, so every record keeps its serialized N64 word count
+# (sizepropdef()'s PLATFORM_E7 arm walks PROPDEF_N64_WORDS). Each word gets
+# the same treatment the PC path gives its field -- header / half-word pairs /
+# byte-order quirks / bswap32 -- and the slots the PC path zero-fills as
+# runtime-only (pointers, monitor blocks, the CCTV matrix) are zeroed here too.
+_W_ZERO, _W_HDR, _W_HH, _W_VERB, _W_BS, _W_B0132, _W_B1023 = range(7)
+
+
+def _word_kinds_ilp32(t):
+    n = PROPDEF_N64_WORDS[t]
+    k = [_W_BS] * n
+    k[0] = _W_HDR
+    OBJ_TYPES = {3, 5, 12, 17, 36, 42, 43}
+    obj = (t in OBJ_TYPES or t == 1 or t in (4, 21, 7, 8, 10, 11, 6)
+           or t in OBJ_TAIL_DESC)
+    if obj:
+        k[1] = _W_HH
+        for i in OBJ_PTR_WORDS:
+            k[i] = _W_ZERO
+        k[30] = k[31] = _W_VERB
+    if t == 1:
+        for i in DOOR_TAIL_PTR_WORDS:
+            k[i] = _W_ZERO
+        k[38] = _W_HH
+        k[47] = _W_B0132
+        k[49] = _W_B1023
+    elif t == 8:
+        k[32] = _W_B0132
+        k[33] = _W_ZERO
+    elif t in (10, 11):
+        nmon = 1 if t == 10 else 4
+        for i in range(32, 32 + 29 * nmon):
+            k[i] = _W_ZERO
+        if t == 11:
+            for i in range(32 + 29 * nmon, n):
+                k[i] = _W_VERB
+    elif t == 6:
+        for i in range(33, 49):
+            k[i] = _W_ZERO
+    elif t == 22:
+        k[1] = _W_HH
+        k[2] = k[3] = _W_ZERO
+    elif t == 37:
+        k[9] = _W_ZERO
+    elif t in (14, 19, 38, 44):
+        nidx = {14: 2, 19: 2, 38: 2, 44: 3}[t]
+        for i in range(1 + nidx, n):
+            k[i] = _W_ZERO
+    elif t == 18:
+        k[2] = _W_B1023
+    elif t == 9:
+        for i in range(1, 6):
+            k[i] = _W_HH
+        k[6] = _W_ZERO
+    elif t in OBJ_TAIL_DESC:
+        ptr_words, hh_words = OBJ_TAIL_DESC[t]
+        id_words = OBJ_ID_WORDS.get(t, frozenset())
+        for i in range(OBJ_N64_WORDS, n):
+            if i in id_words:
+                k[i] = _W_BS
+            elif i in ptr_words:
+                k[i] = _W_ZERO
+            elif i in hh_words:
+                k[i] = _W_HH
+    elif t in (30, 32, 33, 35):
+        k[n - 1] = _W_ZERO
+    return k
+
+
+def convert_record_ilp32(src, so, type_byte):
+    out = bytearray()
+    for i, kind in enumerate(_word_kinds_ilp32(type_byte)):
+        w = src[so + 4 * i: so + 4 * i + 4]
+        if kind == _W_ZERO:
+            out += b"\x00\x00\x00\x00"
+        elif kind == _W_HDR:
+            out += _hdr_word(w)
+        elif kind == _W_HH:
+            out += _hh_word(w)
+        elif kind == _W_VERB:
+            out += w
+        elif kind == _W_B0132:
+            out += w[0:1] + w[1:2] + w[3:4] + w[2:3]
+        elif kind == _W_B1023:
+            out += w[1:2] + w[0:1] + w[2:3] + w[3:4]
+        else:
+            out += _bswap32(w)
+    return bytes(out)
+
+
+def convert_stream(src, start, end, ilp32=False):
+d375 1
+a375 2
+    inconsistency (unknown type / overrun / region size mismatch).
+    ilp32=True emits the 32-bit flavour (same size as the N64 region)."""
+d388 1
+a388 1
+        out += convert_record_ilp32(src, o, t) if ilp32 else convert_record(src, o, t)

@@ -1,0 +1,38 @@
+Changes to https://github.com/FWGS/hlsdk-portable.git for the Nokia E7.
+Base commit: 89e83b92d561f5ceb11594c2f15e2e1519bc6c36
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: Unlicense (public/build.h)
+
+diff --git a/public/build.h b/public/build.h
+index 5f4d861..3763b07 100644
+--- a/public/build.h
++++ b/public/build.h
+@@ -89,6 +89,7 @@ Then you can use another oneliner to query all variables:
+ #undef XASH_X86
+ #undef XASH_NSWITCH
+ #undef XASH_PSVITA
++#undef XASH_SYMBIAN
+ #undef XASH_WASI
+ #undef XASH_WASM
+ #undef XASH_S390X
+@@ -106,7 +107,10 @@ Then you can use another oneliner to query all variables:
+ 	#define XASH_POSIX 1
+ 	// OpenOrbis toolchain targets FreeBSD, but libc++ headers undefine __FreeBSD__
+ 	// so PS4 must be checked first to get same result in C and C++
+-	#if defined __ORBIS__
++	// Symbian first: the E7 profiler builds the phone's code with a Linux compiler
++	#if defined __SYMBIAN32__
++		#define XASH_SYMBIAN 1
++	#elif defined __ORBIS__
+ 		#define XASH_PS4 1
+ 	#elif defined __linux__
+ 		#if defined __ANDROID__
+@@ -156,7 +160,7 @@ Then you can use another oneliner to query all variables:
+ // but we still need XASH_MOBILE_PLATFORM for the engine.
+ // So this macro is defined entirely in build-system: see main wscript
+ // HLSDK/PrimeXT/other SDKs users note: you may ignore this macro
+-#if ( XASH_ANDROID && !XASH_TERMUX ) || XASH_IOS || XASH_NSWITCH || XASH_PSVITA || XASH_SAILFISH
++#if ( XASH_ANDROID && !XASH_TERMUX ) || XASH_IOS || XASH_NSWITCH || XASH_PSVITA || XASH_SYMBIAN || XASH_SAILFISH
+ 	#define XASH_MOBILE_PLATFORM 1
+ #endif
+ 

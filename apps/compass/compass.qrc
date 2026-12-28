@@ -1,0 +1,8 @@
+<RCC><qresource prefix="/">
+  <file>qml/main.qml</file>
+  <file>qml/SymbianWindow.qml</file>
+  <file>qml/CompassPage.qml</file>
+  <file>qml/LevelPage.qml</file>
+  <file>qml/Tab.qml</file>
+  <file>qml/PillButton.qml</file>
+</qresource></RCC>

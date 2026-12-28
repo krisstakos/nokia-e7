@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" baseProfile="tiny" width="512" height="512" viewBox="0 0 512 512">
+  <circle cx="256.00" cy="256.00" r="105.00" fill="#2bbfa4"/>
+  <path d="M222.61 84.22 C244.66 79.93 267.34 79.93 289.39 84.22" fill="none" stroke="#2bbfa4" stroke-width="38.00" stroke-linecap="round"/>
+  <path d="M353.86 110.92 C372.49 123.48 388.52 139.51 401.08 158.14" fill="none" stroke="#2bbfa4" stroke-width="38.00" stroke-linecap="round"/>
+  <path d="M427.78 222.61 C432.07 244.66 432.07 267.34 427.78 289.39" fill="none" stroke="#2bbfa4" stroke-width="38.00" stroke-linecap="round"/>
+  <path d="M401.08 353.86 C388.52 372.49 372.49 388.52 353.86 401.08" fill="none" stroke="#2bbfa4" stroke-width="38.00" stroke-linecap="round"/>
+  <path d="M289.39 427.78 C267.34 432.07 244.66 432.07 222.61 427.78" fill="none" stroke="#2bbfa4" stroke-width="38.00" stroke-linecap="round"/>
+  <path d="M158.14 401.08 C139.51 388.52 123.48 372.49 110.92 353.86" fill="none" stroke="#2bbfa4" stroke-width="38.00" stroke-linecap="round"/>
+  <path d="M84.22 289.39 C79.93 267.34 79.93 244.66 84.22 222.61" fill="none" stroke="#2bbfa4" stroke-width="38.00" stroke-linecap="round"/>
+  <path d="M110.92 158.14 C123.48 139.51 139.51 123.48 158.14 110.92" fill="none" stroke="#2bbfa4" stroke-width="38.00" stroke-linecap="round"/>
+</svg>

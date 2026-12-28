@@ -1,0 +1,8 @@
+title = "Super Mario 64"
+needs = "your own ROM"
+
+[[tree]]
+dest = "games/sm64/sm64ex"
+changes = "upstream.delta"
+license = "only our own lines are stored; the original has no licence (see LICENSING.md)"
+files = "files"

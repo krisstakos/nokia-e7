@@ -1,0 +1,6 @@
+title = "QR scanner"
+
+[[tree]]
+dest = "third_party/quirc"
+changes = "quirc.patch"
+license = "ISC"

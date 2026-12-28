@@ -1,0 +1,4 @@
+title = "DualShock 3 pairing tool"
+
+[[tree]]
+dest = "third_party/bthid-s60"

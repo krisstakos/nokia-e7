@@ -1,0 +1,560 @@
+Changes to https://github.com/wurlyfox/c1.git for the Nokia E7.
+Base commit: 5c99736887dc8170edf44f982f468828bd0603de
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: only our own lines are stored; the original has no licence (see LICENSING.md)
+lf: src/common.h
+lf: src/gool.c
+lf: src/main.c
+lf: src/ns.c
+lf: src/pc/gfx/soft.c
+lf: src/pc/gfx/tex.h
+lf: src/pc/time.c
+lf: src/title.c
+
+file .gitignore
+base 7ebf26df08dfae3376e1b786e161fe50878c07007405aba498ca87959a41dc55
+result 718e5feb29a0222b34f3e15da879467ead2e407b0f0ddadfd2a73bef1340aa38
+a15 4
+
+# Symbian build + game disc image
+build-symbian/
+Crash Bandicoot*/
+file src/common.h
+base 5afbfff1411c79569a23c10432aa07fc5eb85e8515a8df758309948a3fa72825
+result 7a74d7d1520dc73be400791f64a56c9459262342f5efac0925f14047e3ef450d
+a9 6
+#ifdef TARGET_SYMBIAN
+/* Open C's math.h declares a function called fdim; the engine uses it as a type.
+   Pull math.h in first and rename the function out of the way. */
+#include <math.h>
+#define fdim c1_fdim
+#endif
+file src/gool.c
+base ec318204327c42f12b6eb269d73b55e5a8fd58847b958113399a78b4e43179e2
+result cad415cd314a7bb0d6c17c367320b55a4da6455417661d6018126fc725a0773f
+d17 1
+a17 1
+#include "pc/card.h"
+a2546 16
+#ifdef TARGET_SYMBIAN
+extern void e7_log(const char *fmt, ...);
+/* object links must point into the object pool (or the player object); a stray
+   pointer here used to read freed/garbage memory silently on the PC build */
+static int GoolLinkOk(gool_object *obj, gool_object *link, int link_idx, int sop) {
+  if ((link >= objects && link < objects + GOOL_OBJECT_COUNT) || link == player)
+    return 1;
+  e7_log("GOOL bad link: obj=%p type=%d sub=%d link[%d]=%p sop=%d state=%u",
+    (void*)obj, obj->handle.type, obj->handle.subtype, link_idx, (void*)link, sop,
+    (unsigned)obj->state);
+  return 0;
+}
+#else
+#define GoolLinkOk(o,l,i,s) 1
+#endif
+
+a2578 1
+    if (!GoolLinkOk(obj, link, link_idx, sop1)) break;
+a2602 1
+    if (!GoolLinkOk(obj, link, link_idx, sop1)) break;
+a2614 1
+    if (!GoolLinkOk(obj, link, link_idx, sop1)) break;
+a2626 1
+    if (!GoolLinkOk(obj, link, link_idx, sop1)) break;
+a2635 1
+    if (!GoolLinkOk(obj, link, link_idx, sop1)) break;
+a2687 1
+    if (!GoolLinkOk(obj, link, link_idx, sop1)) break;
+a2830 1
+    if (!GoolLinkOk(obj, link, link_idx, sop1)) break;
+a2890 1
+    if (!GoolLinkOk(obj, link, link_idx, sop1)) break;
+a3412 6
+#ifdef TARGET_SYMBIAN
+  {
+    extern void e7_vibra_event(gool_object*, gool_object*, uint32_t); /* e7/e7_platform.c */
+    e7_vibra_event(sender, recipient, event);
+  }
+#endif
+file src/main.c
+base f365984121eef1c881b39a28423fd871c5ee56e1aeefbb6626b20e5d589e4973
+result 7989307cbbb2dcee5c2eee9237843dac8afdedf77e522201e8cbd4d3c3e67aad
+a92 8
+#ifdef E7PROF
+extern void e7prof_mark_ld0(void), e7prof_mark_ld1(void), e7prof_mark_ld2(void),
+            e7prof_mark_ld3(void), e7prof_mark_ld4(void);
+#define LDMARK(n) e7prof_mark_ld##n()
+#else
+#define LDMARK(n)
+#endif
+
+a200 1
+      LDMARK(0);
+a213 1
+      LDMARK(1);
+a223 1
+      LDMARK(2);
+a224 1
+      LDMARK(3);
+a236 1
+    LDMARK(4);
+file src/math.h
+base 07647546eb9e2801b51604575dd1b0025214edcc407be8bf9bc46007951d54ef
+result cd43cfa29366f51e6d78fbafa3cd5a70486e4c527c5d1ac303c11bb7249d9e02
+d1 2
+a2 2
+#ifndef _C1_MATH_H_
+#define _C1_MATH_H_
+file src/ns.c
+base dbea65a79a368b0fddf90cbf50ef9d4e8c27a1dd22ed76868d83bc7d230ce949
+result 38f17913e3a2f2153ffc181c8959d227656ecadc7c7880bf3732fac5bd5ba432
+d231 1
+a231 5
+  file = fopen(filename, "rb");
+  if (!file) { return (uint8_t*)ERROR_READ_FAILED; }
+  /* a big stdio buffer turns a multi-megabyte read into a few hundred KB-sized requests
+     instead of thousands of 4 KB ones (each is a round trip to the file server on Symbian) */
+  setvbuf(file, 0, _IOFBF, 1 << 18);
+a241 1
+  fclose(file);   /* was never closed: every level load leaked two handles */
+a1395 7
+#ifdef E7PROF
+extern void e7prof_mark_ns0(void), e7prof_mark_ns1(void), e7prof_mark_ns2(void), e7prof_mark_ns3(void);
+#define NSMARK(n) e7prof_mark_ns##n()
+#else
+#define NSMARK(n)
+#endif
+
+a1438 1
+  NSMARK(0);                      /* index file read */
+a1439 1
+  NSMARK(1);                      /* loading screen */
+a1540 1
+  NSMARK(2);                      /* subsystem init + page read */
+a1543 1
+  NSMARK(3);                      /* texture and audio page setup */
+file src/pc/gfx/gl.h
+base aad97d1c2271d6cbd448e37741321f66fc882b41751af03508d14e1baafad4e3
+result 09472b034b16cf2695b5bb4c243626ea93ac99376adeadaf7268672f1c67a239
+a40 1
+extern int GLDrawImageCached(dim2 *dim, pnt2 *loc);
+file src/pc/gfx/soft.c
+base ec7d662c3dd074a9bab9be0ba481931345388dfaab630e2d4291d873b36dbb8a
+result bf66f47e14768aef3949fb7f4ce0d944f365d6ae1d8f926b82e1fa595b28d1ad
+a89 16
+#ifdef TARGET_SYMBIAN
+  /* Same result as the 64-bit form below (floor of x*proj/z), but with 32-bit divides: the
+     ARM11 has no divide instruction and a 64-bit software divide costs several times more.
+     |x| <= 0x7FFF and proj is small, so x*proj fits in 32 bits (r_vert.z can be a large
+     value when the vertex failed the range test above; the quotient is still defined). */
+  {
+    int32_t nx = (int32_t)r_vert.x * (int32_t)proj;
+    int32_t ny = (int32_t)r_vert.y * (int32_t)proj;
+    int32_t z = r_vert.z, qx, qy;
+    if (z < 0) { z = -z; nx = -nx; ny = -ny; }
+    qx = nx / z; if ((nx % z) < 0) qx--;
+    qy = ny / z; if ((ny % z) < 0) qy--;
+    s_vert.x = offs->x + qx;
+    s_vert.y = offs->y + qy;
+  }
+#else
+a91 1
+#endif
+file src/pc/gfx/tex.c
+base 757fd12c0c560d67d2320f19acc158c09ba87e493a6ad7e161101dd16204d72d
+result 7c36a0aed062f7428b5081b31a7971e1b3c61e1a29356b93b28620301ab8b85a
+a10 2
+  static uint8_t t5[32];     /* ((v*510)+31)/62: 5-bit channel -> 8-bit, built once */
+  static int ready;
+d13 8
+a20 9
+  if (!ready) {
+    int i;
+    for (i=0;i<32;i++) t5[i] = (uint8_t)(((i*510)+31)/62);
+    ready = 1;
+  }
+  r = t5[p & 31];
+  g = t5[(p >> 5) & 31];
+  b = t5[(p >> 10) & 31];
+  a = p >> 15;
+a30 28
+/* Converted palettes are cached: a level has far fewer distinct cluts than textures, and
+   rebuilding a 256-entry palette for every texture rectangle was a large part of the cost of
+   a level load. Slots are picked by the clut's address but every hit is verified against a
+   copy of the raw clut data, so a reused address with different contents can never be wrong. */
+#define PAL_SLOTS 128
+typedef struct {
+  int count, semi_trans;     /* count = 0: empty slot */
+  uint16_t raw[256];
+  uint32_t pal[256];
+} pal_slot;
+static pal_slot pal_cache[PAL_SLOTS];
+
+static const uint32_t *PaletteFor(const uint16_t *clut_data, int count, int semi_trans) {
+  pal_slot *slot = &pal_cache[(((uintptr_t)clut_data >> 5) ^ ((uintptr_t)clut_data >> 12)) % PAL_SLOTS];
+  int i;
+
+  if (slot->count == count && slot->semi_trans == semi_trans
+      && memcmp(slot->raw, clut_data, (size_t)count * sizeof(uint16_t)) == 0)
+    return slot->pal;
+  for (i=0;i<count;i++) {
+    slot->raw[i] = clut_data[i];
+    slot->pal[i] = pixel_5551_8888(clut_data[i], semi_trans);
+  }
+  slot->count = count;
+  slot->semi_trans = semi_trans;
+  return slot->pal;
+}
+
+d34 1
+a35 17
+/* hash = color_mode<<12|segment<<10|offs_x<<5|offs_y is at most 0x3FFF and
+   probing adds at most TEX_CACHE_BUCKETSIZE-1, so this many slots never wrap
+   (the original table had 0x8000 slots of ~72 bytes each per page) */
+#define TEX_TABLE_SIZE         0x4100
+#define TEX_FREE               0xFFFF
+
+/* An entry is in use only if its gen matches its page's current generation (cache.gen[page]).
+   Clearing a page is then just a counter bump instead of a memset of a few hundred KB; clearing
+   the whole table (done on every level load) used to be a 5.7 MB memset, about 25 ms on the
+   phone's CPU. The table is zero-initialised static data, so untouched pages cost nothing. */
+typedef struct {
+  uint16_t hash;
+  uint16_t uv_idx;
+  uint16_t atlas;     /* index into cache.atlases */
+  uint16_t uv[8];     /* texel coordinates in the atlas: x0,y0 .. x3,y3 */
+  uint8_t gen;
+} tex_cache_entry;
+d37 3
+a39 6
+/* All atlases live inside a few big GL textures ("mega" textures), so that consecutive
+   primitives that use different atlases still share one texture and can be drawn together.
+   Each atlas is a 1024/512/256 x 128 block placed in rows of 128 pixels; the last row of a
+   mega texture is reserved, and holds a small white patch that flat-coloured primitives sample. */
+#define MEGA_MAX 6
+typedef struct {
+d41 3
+a43 4
+  int w, h;
+  int rows;           /* usable rows (the last one is reserved) */
+  int row_x[16];      /* used width of each row */
+} mega_t;
+d46 1
+d48 1
+d50 1
+a50 2
+  int mega;           /* which mega texture, or -1 until first used */
+  int ox, oy;         /* where the atlas sits inside it, in texels */
+d55 1
+a55 2
+  uint8_t gen[TEX_TPAGE_COUNT];
+  tex_cache_entry table[TEX_TPAGE_COUNT][TEX_TABLE_SIZE];
+d57 1
+a57 2
+  mega_t megas[MEGA_MAX];
+  int nmegas, mega_w, mega_h;
+d61 5
+a71 48
+extern int GLMaxTextureSize(void) __attribute__((weak));
+
+static void PageClear(int i) {
+  if (++cache.gen[i] == 0) {          /* generation counter wrapped: really clear the page */
+    memset(cache.table[i], 0, sizeof(cache.table[i]));
+    cache.gen[i] = 1;
+  }
+}
+
+static int MegaNew(void) {
+  mega_t *m;
+  dim2 d;
+  rect2 r;
+  static uint32_t white[64];
+  int i;
+
+  if (cache.nmegas >= MEGA_MAX) return -1;
+  m = &cache.megas[cache.nmegas];
+  memset(m, 0, sizeof(*m));
+  d.w = cache.mega_w; d.h = cache.mega_h;
+  m->texid = (*cache.create)(d, 0);
+  m->w = d.w; m->h = d.h;
+  m->rows = m->h / 128 - 1;
+  if (m->rows > 15) m->rows = 15;
+  for (i=0;i<64;i++) white[i] = 0xFFFFFFFFu;
+  r.x = 0; r.y = m->h - 128; r.w = 8; r.h = 8;
+  (*cache.subimage)(m->texid, r, (uint8_t*)white);
+  return cache.nmegas++;
+}
+
+/* finds room for an atlas: first fit by row, adding a mega texture when all are full */
+static int AtlasAlloc(tex_atlas *a) {
+  int m, r;
+
+  for (m=0;;m++) {
+    if (m >= cache.nmegas && MegaNew() < 0) return -1;
+    for (r=0;r<cache.megas[m].rows;r++) {
+      if (cache.megas[m].row_x[r] + (int)a->rect.w <= cache.megas[m].w) {
+        a->mega = m;
+        a->ox = cache.megas[m].row_x[r];
+        a->oy = r * 128;
+        cache.megas[m].row_x[r] += a->rect.w;
+        return 0;
+      }
+    }
+  }
+}
+
+d77 3
+a79 1
+  int i, j, mx;
+d84 1
+a84 1
+  for (i=0;i<TEX_TPAGE_COUNT;i++) PageClear(i);   /* every entry becomes unused */
+d86 1
+a86 4
+  mx = GLMaxTextureSize ? GLMaxTextureSize() : 2048;
+  cache.mega_w = mx >= 2048 ? 2048 : 1024;
+  cache.mega_h = mx >= 1024 ? 1024 : 512;
+  cache.nmegas = 0;
+d89 5
+a93 4
+      atlas = &cache.atlases[(i*6)+j];
+      atlas->rect.x = 0;
+      atlas->rect.y = 0;
+      atlas->rect.w = 1u << (10 - (j%3));
+d95 1
+d97 2
+a98 2
+      atlas->mega = -1;     /* placed in a mega texture when first needed */
+      atlas->ox = atlas->oy = 0;
+d101 1
+a101 23
+  MegaNew();                /* the first one exists from the start: it holds the white patch */
+}
+
+/* the texture and texel position that flat-coloured primitives sample (a white patch) */
+int TextureWhite(float *u, float *v) {
+  mega_t *m = &cache.megas[0];
+  *u = 4.0f / (float)m->w;
+  *v = ((float)(m->h - 128) + 4.0f) / (float)m->h;
+  return m->texid;
+}
+
+void TextureMegaSize(int *w, int *h) {
+  *w = cache.mega_w;
+  *h = cache.mega_h;
+}
+
+/* GL texture memory held by the mega textures (RGBA8888) */
+int TexturesGpuBytes(int *count) {
+  int i, bytes = 0;
+  for (i=0;i<cache.nmegas;i++)
+    bytes += cache.megas[i].w * cache.megas[i].h * 4;
+  if (count) *count = cache.nmegas;
+  return bytes;
+d105 1
+d108 4
+a111 5
+  for (i=0;i<cache.nmegas;i++)
+    (*cache.delete)(cache.megas[i].texid);
+  cache.nmegas = 0;
+  for (i=0;i<TEX_TPAGE_COUNT*6;i++)
+    cache.atlases[i].mega = -1;
+d115 2
+d122 1
+a122 1
+    PageClear(i);
+d125 8
+d160 2
+a161 3
+  const uint32_t *palette;
+  uint32_t *dst32, *drow;
+  uint16_t *clut_data = 0, *src16;
+d165 1
+a165 1
+  int idx, si;
+d198 2
+a199 1
+    palette = PaletteFor(clut_data, 16, semi_trans);
+d201 7
+a207 4
+      si = srect->x + (srect->y+y)*sdim->w;
+      drow = dst32 + dloc->x + (dloc->y+y)*ddim->w;
+      for (x=0;x<srect->w;x++,si++)
+        drow[x] = palette[(src[si>>1] >> ((si&1)<<2)) & 0xF];
+d211 2
+a212 1
+    palette = PaletteFor(clut_data, 256, semi_trans);
+d214 5
+a218 4
+      const uint8_t *srow = src + srect->x + (srect->y+y)*sdim->w;
+      drow = dst32 + dloc->x + (dloc->y+y)*ddim->w;
+      for (x=0;x<srect->w;x++)
+        drow[x] = palette[srow[x]];
+d223 5
+a227 4
+      const uint16_t *srow = src16 + srect->x + (srect->y+y)*sdim->w;
+      drow = dst32 + dloc->x + (dloc->y+y)*ddim->w;
+      for (x=0;x<srect->w;x++)
+        drow[x] = pixel_5551_8888(srow[x], semi_trans);
+d264 1
+a264 2
+ * retrieves the corresponding texture atlas for a texture page,
+ * creating its GL texture the first time it is needed
+a274 2
+  if (atlas->mega < 0)
+    AtlasAlloc(atlas);       /* stays -1 if every mega texture is full */
+d279 1
+a279 3
+ * copies a rect of pixels inside a texture page into the atlas texture.
+ * The pixels are converted into a small staging buffer and uploaded as a
+ * sub-image; there is no CPU copy of the whole atlas.
+a282 1
+static uint32_t tex_stage[256*128];
+d286 1
+a286 4
+  rect2 src, up;
+  dim2 ddim;
+  pnt2 zero;
+  int tid;
+d289 2
+a290 18
+  if (atlas->mega < 0) return -1;
+  tid = cache.megas[atlas->mega].texid;
+  src = rect;
+  /* keep the rect inside the atlas and the staging buffer */
+  if (src.x < 0 || src.y < 0 || src.x >= (int)atlas->rect.w || src.y >= (int)atlas->rect.h)
+    return tid;
+  if (src.w > atlas->rect.w - src.x) src.w = atlas->rect.w - src.x;
+  if (src.h > atlas->rect.h - src.y) src.h = atlas->rect.h - src.y;
+  if (src.w > 256) src.w = 256;
+  if (src.h > 128) src.h = 128;
+  if (src.w == 0 || src.h == 0)
+    return tid;
+  ddim.w = src.w; ddim.h = src.h;
+  zero.x = 0; zero.y = 0;
+#ifdef E7PROF
+  { extern void e7prof_mark_tex0(void); e7prof_mark_tex0(); }
+#endif
+  TextureCopy((uint8_t*)tpage, (uint8_t*)tex_stage, 0, &ddim, &src, &zero,
+d292 2
+a293 8
+#ifdef E7PROF
+  { extern void e7prof_mark_tex1(void); e7prof_mark_tex1(); }
+#endif
+  up = src;                         /* the same rect, but inside the mega texture */
+  up.x += atlas->ox;
+  up.y += atlas->oy;
+  (*cache.subimage)(tid, up, (uint8_t*)tex_stage);
+  return tid;
+a311 1
+  uint16_t px[8];
+d315 14
+d334 2
+a335 2
+  rect.x = offs.x;
+  rect.y = offs.y;
+d337 2
+a338 2
+    px[i*2+0] = (uint16_t)(offs.x+quad.p[i].x);
+    px[i*2+1] = (uint16_t)(offs.y+quad.p[i].y);
+a344 1
+  if (atlas->mega < 0) { return -1; }
+d346 2
+a347 3
+    (*uvs)[i].x = (float)(atlas->ox + px[i*2+0]) / (float)cache.megas[atlas->mega].w;
+    (*uvs)[i].y = (float)(atlas->oy + px[i*2+1]) / (float)cache.megas[atlas->mega].h;
+    (*uvs)[i].z = 0;
+d355 2
+a356 2
+    entry = &table[i%TEX_TABLE_SIZE];
+    if (entry->gen != cache.gen[atlas->tpage_id]) { break; }
+d359 6
+a364 6
+  entry->gen = cache.gen[atlas->tpage_id];
+  entry->hash = (uint16_t)hash;
+  entry->uv_idx = (uint16_t)texinfo->uv_idx;
+  entry->atlas = (uint16_t)(atlas - cache.atlases);
+  for (i=0;i<8;i++)
+    entry->uv[i] = px[i];
+a374 1
+  tex_atlas *atlas;
+d384 3
+a386 3
+    entry = &table[i%TEX_TABLE_SIZE];
+    if (entry->gen != cache.gen[idx]) { return -1; }
+    if (hash==entry->hash && texinfo->uv_idx==entry->uv_idx) { break; }
+d389 3
+a391 8
+  atlas = &cache.atlases[entry->atlas];
+  if (atlas->mega < 0) return -1;
+  for (i=0;i<4;i++) {
+    (*uvs)[i].x = (float)(atlas->ox + entry->uv[i*2+0]) / (float)cache.megas[atlas->mega].w;
+    (*uvs)[i].y = (float)(atlas->oy + entry->uv[i*2+1]) / (float)cache.megas[atlas->mega].h;
+    (*uvs)[i].z = 0;
+  }
+  return cache.megas[atlas->mega].texid;
+file src/pc/gfx/tex.h
+base 472ba5c235943f8c0e5b0911c651b7fc08a0c89174ec9553c12486601137e632
+result dc2d8cc172c771fcca9505c3617596c9fb682409fe267986126ecbff47eebad6
+a14 3
+extern int TexturesGpuBytes(int *count);
+extern int TextureWhite(float *u, float *v);
+extern void TextureMegaSize(int *w, int *h);
+file src/pc/time.c
+base 418267d4726a59e0164be1976e3c28ada5cfa001581fe2c5568db1cc2059fc95
+result 0c95e29f4855bf4c9960276f896effa2a7931d38a364af35a90d321e0d9f16e0
+d20 1
+a20 5
+#elif defined(E7PROF)
+/* headless profile build: virtual clock advanced by the profiling host */
+extern int32_t e7prof_ticks;
+static inline int32_t GetTicks() { return e7prof_ticks; }
+#elif defined(__linux__)
+a29 10
+}
+#elif defined(TARGET_SYMBIAN)
+#include <sys/time.h>
+static inline int32_t GetTicks() {
+  struct timeval tv;
+  int64_t us;
+
+  gettimeofday(&tv, 0);
+  us = (int64_t)tv.tv_sec*1000000 + tv.tv_usec;
+  return (int32_t)((us*1000) / 963765); /* same 963.765us tick as the linux path */
+file src/title.c
+base 062937b74f6a37c8a7ea136d104b4dc5f1ce0ec35da255cde89a2a037c3bf9bb
+result 51e166cdb3aa2451b5f844cf60caf0f2c4c08312aad57b84dcd0f404e529a92f
+a30 9
+#ifdef TARGET_SYMBIAN
+/* The tiled picture only changes when a screen is (re)loaded, so the E7 port converts
+   it and uploads it to the GPU once per screen instead of every frame. */
+int title_image_gen;                 /* bumped whenever the picture's inputs are rebuilt */
+static int title_image_built = -1;   /* generation that is currently on the GPU */
+#define TITLE_IMAGE_TOUCH() (title_image_gen++)
+#else
+#define TITLE_IMAGE_TOUCH()
+#endif
+a116 1
+  TITLE_IMAGE_TOUCH();
+a402 4
+#ifdef TARGET_SYMBIAN
+    if (title_image_built == title_image_gen && GLDrawImageCached(&ddim, 0))
+      goto picture_done;     /* same screen as last frame: picture is already on the GPU */
+#endif
+a438 4
+#ifdef TARGET_SYMBIAN
+    title_image_built = title_image_gen;
+  picture_done: ;
+#endif
+a467 8
+#ifdef TARGET_SYMBIAN
+  { /* the options state is unfinished upstream (see doc/issues.md); the E7 port
+       opens its key binding screen from the main menu's OPTIONS entry instead */
+    extern int e7_options_hook(void);
+    if (title_state == 6 && title->next_state == 5 && e7_options_hook())
+      title_state = title->next_state;
+  }
+#endif
+a513 1
+  TITLE_IMAGE_TOUCH();
+a562 1
+  TITLE_IMAGE_TOUCH();

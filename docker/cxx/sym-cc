@@ -1,0 +1,33 @@
+#!/bin/sh
+# Compiler driver for C/C++ against Open C + the hosted libstdc++ in
+# /opt/symbian/cxx. Installed as sym-gcc and sym-g++; always adds the Symbian
+# arch flags, defines and include order, so projects that overwrite
+# CMAKE_CXX_FLAGS (or plain Makefiles) can't lose them.
+#
+# Without -c/-E/-S/-M (a configure/CMake check "linking an executable"), it
+# links a shared object against the Open C import libraries, so an undefined
+# function still fails the check. Real Symbian executables are linked by qmake.
+G=/opt/symbian/gcc
+E=/opt/symbian/sdk/epoc32
+X=/opt/symbian/cxx
+case "$(basename "$0")" in
+    *++) DRV=$G/bin/arm-none-symbianelf-g++; LANGINC="-nostdinc++ -isystem $X/include/c++ -isystem $X/include/c++/arm-unknown-freebsd6" ;;
+    *)   DRV=$G/bin/arm-none-symbianelf-gcc; LANGINC="" ;;
+esac
+ARCH="-march=armv6 -mfpu=vfp -mfloat-abi=softfp -marm -mthumb-interwork -fsigned-char"
+DEFS="-D__SYMBIAN32__ -D__GCCE__ -D__EPOC32__ -D__MARM__ -D__EABI__ -D__MARM_ARMV5__ -D__MARM_INTERWORK__ -D__EXE__ -D__SUPPORT_CPP_EXCEPTIONS__"
+INC="-nostdinc -include $X/include/symbian_cxx_prefix.h -isystem $E/include/stdapis -isystem $E/include -isystem $E/include/variant -isystem $E/include/platform -isystem $G/lib/gcc/arm-none-symbianelf/14.2.0/include"
+
+link=1
+for a in "$@"; do
+    case "$a" in -c|-E|-S|-M|-MM) link=0 ;; esac
+done
+# bare "-v" / "--version" / "-dumpversion" etc: pass through untouched
+[ $# -eq 1 ] && case "$1" in -v|--version|-dump*|-print-*) exec "$DRV" "$1" ;; esac
+
+if [ $link = 1 ]; then
+    exec "$DRV" $ARCH $DEFS $LANGINC $INC "$@" -nostdlib -shared -Wl,--no-undefined -Wl,--entry=main \
+        -L$X/lib -L$E/release/armv5/lib -l:libsymcxx.a -l:libc.dso -l:libm.dso -l:libpthread.dso -l:euser.dso \
+        -l:drtaeabi.dso -l:dfpaeabi.dso -l:scppnwdl.dso -l:libz.dso -lgcc
+fi
+exec "$DRV" $ARCH $DEFS $LANGINC $INC "$@"

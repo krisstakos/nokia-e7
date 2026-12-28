@@ -1,0 +1,23 @@
+title = "Half-Life"
+needs = "your own valve/ folder"
+
+[[tree]]
+dest = "sources/xash3d-fwgs"
+changes = "xash3d-fwgs.patch"
+license = "GPL-3.0-or-later"
+nested = ["3rdparty/MultiEmulator", "3rdparty/bzip2/bzip2", "3rdparty/extras/xash-extras", "3rdparty/library_suffix", "3rdparty/mainui", "3rdparty/mpg123/mpg123"]
+[tree.sub."3rdparty/library_suffix"]
+changes = "library_suffix.patch"
+license = "Unlicense"
+[tree.sub."3rdparty/mainui"]
+changes = "mainui.patch"
+license = "GPL-2.0-or-later, some files GPL-3.0-or-later, as each file says"
+
+[[tree]]
+dest = "sources/hlsdk-portable"
+changes = "hlsdk-portable.patch"
+license = "Unlicense (public/build.h)"
+nested = ["freevgui"]
+[tree.sub."freevgui"]
+changes = "freevgui.patch"
+license = "BSD-3-Clause"

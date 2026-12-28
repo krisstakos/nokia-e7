@@ -1,0 +1,26 @@
+Changes to https://github.com/FWGS/hlsdk-portable.git (freevgui) for the Nokia E7.
+Base commit: 73bfb4659f3d9eb28b79e5b26baea8c6b888d5eb
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: BSD-3-Clause
+
+diff --git a/vgui.cpp b/vgui.cpp
+index 796c675..2becd7b 100644
+--- a/vgui.cpp
++++ b/vgui.cpp
+@@ -36,8 +36,16 @@
+ 
+ using namespace vgui;
+ 
++#if defined( __SYMBIAN32__ )
++// elf2e32 can't take a data pointer to an imported function (Open C malloc/free)
++static void *e7_malloc( size_t size ) { return malloc( size ); }
++static void e7_free( void *block ) { free( block ); }
++static void *( *staticMalloc )( size_t size ) = e7_malloc;
++static void ( *staticFree )( void *block ) = e7_free;
++#else
+ static void *( *staticMalloc )( size_t size ) = malloc;
+ static void ( *staticFree )( void *block ) = free;
++#endif
+ 
+ // as a debugging aid, setting FREEVGUI_NO_CUSTOM_ALLOCATORS to anything other than "0" makes the
+ // global operator new/delete overrides below go straight to the CRT, ignoring whatever was installed through vgui_setMalloc/vgui_setFree

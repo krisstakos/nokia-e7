@@ -1,0 +1,23 @@
+// ECom registration of duressgsplugin.dll. Compiled, it is the body of its record in ecom-0-0.spi.
+// default_data = the parent page (Security settings), opaque_data = the place in its list.
+#include <ecom/registryinfo.rh>
+RESOURCE REGISTRY_INFO theInfo
+    {
+    dll_uid = 0xE1A570CA;
+    interfaces =
+        {
+        INTERFACE_INFO
+            {
+            interface_uid = 0x10207236;
+            implementations =
+                {
+                IMPLEMENTATION_INFO
+                    { implementation_uid = 0xE1A570CB; version_no = 1; display_name = "Duress PIN";
+                      default_data = "0x1020743A"; opaque_data = "21"; },
+                IMPLEMENTATION_INFO
+                    { implementation_uid = 0xE1A570CC; version_no = 1; display_name = "Wrong code limit";
+                      default_data = "0x1020743A"; opaque_data = "22"; }
+                };
+            }
+        };
+    }

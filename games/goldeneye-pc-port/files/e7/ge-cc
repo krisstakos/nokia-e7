@@ -1,0 +1,32 @@
+#!/bin/sh
+# C compiler driver for the GoldenEye game + port C files on Symbian (Open C).
+# Same arch flags and include order as nokia-cxx's sym-gcc, but WITHOUT its
+# symbian_cxx_prefix.h: that prefix pulls Open C's stdio.h/math.h into every
+# translation unit, and the decomp ships its own libc headers (include/,
+# port/shim/) whose declarations clash with them (asin/acos, os.h's `errno`
+# fields). Like the PC build, a C file only sees the host headers it includes
+# (port files reach them by path through port/include/host*.h).
+G=/opt/symbian/gcc
+E=/opt/symbian/sdk/epoc32
+X=/opt/symbian/cxx
+ARCH="-march=armv6 -mfpu=vfp -mfloat-abi=softfp -marm -mthumb-interwork"
+DEFS="-D__SYMBIAN32__ -D__GCCE__ -D__EPOC32__ -D__MARM__ -D__EABI__ -D__MARM_ARMV5__ -D__MARM_INTERWORK__ -D__EXE__ -D__LONG_LONG_SUPPORTED"
+# the fix from symbian_cxx_prefix.h that C code needs: Open C has no
+# CLOCK_MONOTONIC (libsymcxx's fallback). Thread stacks: --wrap=pthread_create
+# in GoldenEye.pro (e7/qt/e7_condvar.cpp).
+FIX="-Dclock_gettime=symcxx_clock_gettime"
+INC="-nostdinc -include $E/include/gcce/gcce.h -isystem $E/include/stdapis -isystem $E/include -isystem $E/include/variant -isystem $E/include/platform -isystem $G/lib/gcc/arm-none-symbianelf/14.2.0/include"
+link=1
+for a in "$@"; do
+    case "$a" in -c|-E|-S|-M|-MM) link=0 ;; esac
+done
+[ $# -eq 1 ] && case "$1" in -v|--version|-dump*|-print-*) exec $G/bin/arm-none-symbianelf-gcc "$1" ;; esac
+if [ $link = 1 ]; then
+    # CMake's compiler check: hand it to sym-gcc (links a shared object)
+    exec $X/bin/sym-gcc "$@"
+fi
+# assembler sources (romassets_*.s, dram_syms.S): no C prefix header
+for a in "$@"; do
+    case "$a" in *.s|*.S) INC=$(echo "$INC" | sed 's|-include [^ ]*gcce.h||') ;; esac
+done
+exec $G/bin/arm-none-symbianelf-gcc $ARCH $DEFS $FIX $INC "$@"

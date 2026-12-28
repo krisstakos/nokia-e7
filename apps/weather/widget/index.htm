@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Weather Tile</title>
+    <style type="text/css">
+        body { margin: 0; background: #101c31; color: white; font: 16px sans-serif; }
+        #tile { width: 100%; max-width: 312px; height: 82px; margin: 0 auto; overflow: hidden; }
+        #tile img { display: block; width: 100%; height: auto; }
+        #placeholder { height: 82px; line-height: 82px; text-align: center; background: #35546b; }
+        #settings { padding: 14px; text-align: center; }
+        button { font: inherit; }
+        .mini { overflow: hidden; }
+        .mini #settings { display: none; }
+    </style>
+    <script type="text/javascript" src="tile.js"></script>
+</head>
+<body onload="startWeatherTile()">
+    <div id="tile">
+        <div id="placeholder">Open Weather to update</div>
+    </div>
+    <div id="settings">
+        <button id="openWeather" type="button">Open Weather</button>
+        <p>Weather Tile uses the city and units selected in Weather.</p>
+    </div>
+</body>
+</html>

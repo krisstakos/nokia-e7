@@ -1,0 +1,7 @@
+&EN
+#{"E7 HID discovery probe"},(0xe1a57048),1,0,0
+%{"E7 dev"}
+:"E7 dev"
+[0x20022E6D],0,0,0,{"S60ProductID"}
+"e7hidprobe.dll" - "c:\sys\bin\e7hidprobe.dll"
+"e7hidprobe.rsc" - "c:\resource\plugins\e7hidprobe.rsc"

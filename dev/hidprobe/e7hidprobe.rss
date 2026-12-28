@@ -1,0 +1,20 @@
+#include "ids.h"
+#include <ecom/registryinfo.rh>
+RESOURCE REGISTRY_INFO theInfo
+{
+    dll_uid = 0xe1a57048;
+    interfaces = {
+        INTERFACE_INFO {
+            interface_uid = E7_HID_INTERFACE;
+            implementations = {
+                IMPLEMENTATION_INFO {
+                    implementation_uid = E7_HID_PROBE_IMPL;
+                    version_no = 1;
+                    display_name = "E7 HID discovery probe";
+                    default_data = "";
+                    opaque_data = "";
+                }
+            };
+        }
+    };
+}

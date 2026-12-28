@@ -1,0 +1,2521 @@
+Changes to https://github.com/HarbourMasters/PaperBoat.git (external/libultraship) for the Nokia E7.
+Base commit: 7f1bd60e9442d83acd3bee00c9d8a07270d0777e
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: MIT
+
+diff --git a/include/fast/backends/gfx_opengl.h b/include/fast/backends/gfx_opengl.h
+index 2c9b8e6..610eaf5 100644
+--- a/include/fast/backends/gfx_opengl.h
++++ b/include/fast/backends/gfx_opengl.h
+@@ -16,6 +16,10 @@
+ #elif __APPLE__
+ #include <SDL2/SDL.h>
+ #include <GL/glew.h>
++#elif defined(USE_GLES2)
++// OpenGL ES 2.0 only (e.g. PowerVR SGX); no SDL video involved
++#include <GLES2/gl2.h>
++#include <GLES2/gl2ext.h>
+ #elif USE_OPENGLES
+ #include <SDL2/SDL.h>
+ #include <GLES3/gl3.h>
+@@ -61,6 +65,17 @@ struct ShaderProgram {
+     GLint lod_params_location;
+     GLint debug_tint_location;
+     GLint custom_location;
++    // active element counts of the array uniforms above (see ActiveUniformSize)
++    GLint texture_width_size;
++    GLint texture_height_size;
++    GLint texture_filtering_size;
++    GLint combiner_inputs_size;
++    GLint lights_size;
++    GLint uv_transform_size;
++    GLint tex_clamp_size;
++    GLint mtx_palette_size;
++    GLint palette_params_size;
++    GLint custom_size;
+ };
+ 
+ struct FramebufferOGL {
+@@ -175,6 +190,30 @@ class GfxRenderingAPIOGL final : public GfxRenderingAPI {
+     GLuint mPixelDepthFb = 0;
+     size_t mPixelDepthRbSize = 0;
+     bool mLastCullYFlipped = false;
++    bool mHasDerivatives = false;
++
++#ifdef USE_GLES2
++    // GLES2 has no glBlitFramebuffer: copies are drawn as a textured quad
++    GLuint mBlitProgram = 0;
++    GLint mBlitPosLoc = -1;
++    GLint mBlitUvLoc = -1;
++    void BlitColor(int fb_src_id, int fb_dst_id, int srcX0, int srcY0, int srcX1, int srcY1, int dstX0, int dstY0,
++                   int dstX1, int dstY1);
++#endif
++#ifdef TARGET_E7
++  public:
++    // the E7 frontend draws its touch overlay / menu into the window between
++    // these; End puts back the state Fast3D caches (program, attributes, VBO,
++    // textures, blend/depth/scissor, framebuffer, viewport)
++    void E7ForeignBegin();
++    void E7ForeignEnd();
++
++  private:
++    ShaderProgram* mE7PrevShader = nullptr;
++    GLint mE7Viewport[4] = {};
++    GLint mE7Fbo = 0;
++    GLboolean mE7Depth = 0, mE7Blend = 0, mE7Cull = 0, mE7Scissor = 0;
++#endif
+ };
+ 
+ } // namespace Fast
+diff --git a/include/fast/interpreter.h b/include/fast/interpreter.h
+index a615180..34115bc 100644
+--- a/include/fast/interpreter.h
++++ b/include/fast/interpreter.h
+@@ -274,7 +274,10 @@ struct LoadedVertex {
+ struct RawTexMetadata {
+     uint16_t width, height;
+     float h_byte_scale = 1, v_pixel_scale = 1;
+-    std::shared_ptr<Fast::Texture> resource;
++    // a plain pointer: this struct is copied on every texture load, and a
++    // shared_ptr copy is a mutex lock + unlock with Symbian's libstdc++. The
++    // ResourceManager keeps the texture alive while a frame is interpreted.
++    Fast::Texture* resource = nullptr;
+     Fast::TextureType type;
+ };
+ 
+@@ -611,6 +614,8 @@ class Interpreter {
+     void GfxSpVertex(size_t numVertices, size_t destIndex, const F3DVtx* vertices);
+     void GfxSpModifyVertex(uint16_t vtxIdx, uint8_t where, uint32_t val);
+     void GfxSpTri1(uint8_t vtx1Idx, uint8_t vtx2Idx, uint8_t vtx3Idx, bool isRect);
++    void EmitTriangle(struct LoadedVertex* const vArr[3], const ColorCombiner* comb, uint64_t ccOptions,
++                      bool useAlpha, const bool usedTextures[2]);
+     void GfxSpGeometryMode(uint32_t clear, uint32_t set);
+     void GfxSpExtraGeometryMode(uint32_t clear, uint32_t set);
+     void GfxSpMovememF3dex2(uint8_t index, uint8_t offset, const void* data);
+@@ -699,6 +704,19 @@ class Interpreter {
+     // Combiner the currently batched triangles were packed with; its input mapping
+     // selects which RDP registers feed the combiner uniforms at flush time.
+     ColorCombiner* mPendingCombiner = nullptr;
++    // Draw state of the last triangle, reused by the next one when no other
++    // display-list command ran in between (gfx_step bumps mCmdEpoch per command):
++    // the state derivation in GfxSpTri1 is a pure function of RSP/RDP state that
++    // only commands change. Rectangles never use or fill it.
++    uint32_t mCmdEpoch = 0;
++    struct {
++        bool valid = false;
++        uint32_t epoch = 0;
++        ColorCombiner* comb = nullptr;
++        uint64_t ccOptions = 0;
++        bool useAlpha = false;
++        bool usedTextures[2] = { false, false };
++    } mTriCache;
+     // Last lighting/texgen uniforms handed to the backend; a change mid-batch
+     // forces a flush so queued triangles keep their values.
+     LightingUniforms mLatchedLighting{};
+diff --git a/include/ship/Context.h b/include/ship/Context.h
+index f47af27..f8d77ac 100644
+--- a/include/ship/Context.h
++++ b/include/ship/Context.h
+@@ -159,6 +159,10 @@ class Context {
+     std::shared_ptr<Config> GetConfig() const;
+     /** @brief Returns the ConsoleVariable subsystem (CVars). */
+     std::shared_ptr<ConsoleVariable> GetConsoleVariables() const;
++    /** @brief The ConsoleVariable subsystem without a shared_ptr copy (the hot CVarGet* path). */
++    ConsoleVariable* GetConsoleVariablesRaw() const {
++        return mConsoleVariables.get();
++    }
+     /** @brief Returns the ResourceManager subsystem. */
+     std::shared_ptr<ResourceManager> GetResourceManager() const;
+     /** @brief Returns the ControlDeck subsystem. */
+diff --git a/include/ship/config/ConsoleVariable.h b/include/ship/config/ConsoleVariable.h
+index 9e0c97c..fda46f0 100644
+--- a/include/ship/config/ConsoleVariable.h
++++ b/include/ship/config/ConsoleVariable.h
+@@ -58,6 +58,8 @@ class ConsoleVariable {
+      * @param name CVar name (case-sensitive).
+      */
+     std::shared_ptr<CVar> Get(const char* name);
++    /** The variable or nullptr, without a shared_ptr copy: the typed getters run per frame. */
++    CVar* GetRaw(const char* name);
+ 
+     /**
+      * @brief Returns the integer value of a CVar, or the default if not found or wrong type.
+diff --git a/src/fast/Fast3dGui.cpp b/src/fast/Fast3dGui.cpp
+index 32013eb..877cf32 100644
+--- a/src/fast/Fast3dGui.cpp
++++ b/src/fast/Fast3dGui.cpp
+@@ -95,7 +95,27 @@ bool Fast3dGui::SupportsViewports() {
+     return true;
+ }
+ 
++#ifdef TARGET_E7
++#include <chrono>
++// Nokia E7: no SDL window exists (the Qt frontend owns the GL surface), so the
++// SDL2 platform layer is replaced by the bare minimum ImGui needs per frame.
++static double sE7LastGuiTime = 0.0;
++
++static void E7ImGuiNewFrame() {
++    ImGuiIO& io = ImGui::GetIO();
++    auto window = Ship::Context::GetRawInstance()->GetWindow();
++    io.DisplaySize = ImVec2((float)window->GetWidth(), (float)window->GetHeight());
++    io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
++    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
++    io.DeltaTime = sE7LastGuiTime > 0.0 && now > sE7LastGuiTime ? (float)(now - sE7LastGuiTime) : 1.0f / 30.0f;
++    sE7LastGuiTime = now;
++}
++#endif
++
+ void Fast3dGui::HandleWindowEvents(Fast::WindowEvent event) {
++#ifdef TARGET_E7
++    return;
++#endif
+     switch (mImpl.Backend) {
+         case WindowBackend::FAST3D_SDL_OPENGL:
+         case WindowBackend::FAST3D_SDL_METAL:
+@@ -146,6 +166,10 @@ void Fast3dGui::HandleWindowEvents(Fast::WindowEvent event) {
+ }
+ 
+ void Fast3dGui::ImGuiWMInit() {
++#ifdef TARGET_E7
++    ImGui::GetIO().BackendPlatformName = "e7";
++    return;
++#endif
+     switch (mImpl.Backend) {
+         case WindowBackend::FAST3D_SDL_OPENGL:
+             SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+@@ -187,6 +211,10 @@ void Fast3dGui::ImGuiWMInit() {
+ }
+ 
+ void Fast3dGui::ImGuiWMShutdown() {
++#ifdef TARGET_E7
++    ImGui::GetIO().BackendPlatformName = nullptr;
++    return;
++#endif
+     switch (mImpl.Backend) {
+ #ifdef ENABLE_OPENGL
+         case WindowBackend::FAST3D_SDL_OPENGL:
+@@ -221,6 +249,8 @@ void Fast3dGui::ImGuiBackendInit() {
+         case WindowBackend::FAST3D_SDL_OPENGL:
+ #ifdef __APPLE__
+             ImGui_ImplOpenGL3_Init("#version 410 core");
++#elif defined(USE_GLES2)
++            ImGui_ImplOpenGL3_Init("#version 100");
+ #elif USE_OPENGLES
+             ImGui_ImplOpenGL3_Init("#version 300 es");
+ #else
+@@ -319,6 +349,10 @@ void Fast3dGui::ImGuiBackendNewFrame() {
+ }
+ 
+ void Fast3dGui::ImGuiWMNewFrame() {
++#ifdef TARGET_E7
++    E7ImGuiNewFrame();
++    return;
++#endif
+     switch (mImpl.Backend) {
+         case WindowBackend::FAST3D_SDL_OPENGL:
+         case WindowBackend::FAST3D_SDL_METAL:
+@@ -351,6 +385,9 @@ void Fast3dGui::ImGuiWMNewFrame() {
+ // Bind ImGui's SDL2 gamepad backend to the controller(s) the
+ // ControlDeck has already opened
+ void Fast3dGui::RefreshImGuiGamepads() {
++#ifdef TARGET_E7
++    return;
++#endif
+     if (mImpl.Backend != WindowBackend::FAST3D_SDL_OPENGL && mImpl.Backend != WindowBackend::FAST3D_SDL_METAL) {
+         return;
+     }
+diff --git a/src/fast/Fast3dWindow.cpp b/src/fast/Fast3dWindow.cpp
+index 80d64f2..0ed8349 100644
+--- a/src/fast/Fast3dWindow.cpp
++++ b/src/fast/Fast3dWindow.cpp
+@@ -24,6 +24,20 @@
+ namespace Fast {
+ 
+ extern void GfxSetInstance(std::shared_ptr<Interpreter> gfx);
++#ifdef TARGET_E7
++// provided by the E7 frontend (apps/*/e7)
++GfxWindowBackend* E7CreateWindowBackend();
++#endif
++#ifdef E7PROF
++// section markers for the qemu instruction-count profile (e7/prof)
++extern "C" void e7prof_mark_gui_begin(void);
++extern "C" void e7prof_mark_run_begin(void);
++extern "C" void e7prof_mark_run_end(void);
++extern "C" void e7prof_mark_gui_end(void);
++#define E7PROF_MARK(n) e7prof_mark_##n()
++#else
++#define E7PROF_MARK(n)
++#endif
+ 
+ Fast3dWindow::Fast3dWindow(std::shared_ptr<Ship::Gui> gui, std::shared_ptr<FastMouseStateManager> mouseStateManager)
+     : Ship::Window(gui, mouseStateManager) {
+@@ -157,7 +171,12 @@ void Fast3dWindow::InitWindowManager() {
+ #ifdef ENABLE_OPENGL
+         case WindowBackend::FAST3D_SDL_OPENGL:
+             mRenderingApi = new GfxRenderingAPIOGL();
++#ifdef TARGET_E7
++            // Nokia E7: the Qt frontend owns the window and the GLES2 context
++            mWindowManagerApi = E7CreateWindowBackend();
++#else
+             mWindowManagerApi = new GfxWindowBackendSDL2();
++#endif
+             break;
+ #endif
+ #ifdef __APPLE__
+@@ -229,13 +248,17 @@ bool Fast3dWindow::DrawAndRunGraphicsCommands(Gfx* commands, const std::unordere
+     // Setup mouse state manager
+     wnd->GetMouseStateManager()->StartFrame();
+     // Setup of the backend frames and draw initial Window and GUI menus
++    E7PROF_MARK(gui_begin);
+     gui->StartDraw();
++    E7PROF_MARK(run_begin);
+     // Setup game framebuffers to match available window space
+     mInterpreter->StartFrame();
+     // Execute the games gfx commands
+     mInterpreter->Run(commands, mtxReplacements, dlReplacements);
++    E7PROF_MARK(run_end);
+     // Renders the game frame buffer to the final window and finishes the GUI
+     gui->EndDraw();
++    E7PROF_MARK(gui_end);
+     // Finalize swap buffers
+     mInterpreter->EndFrame();
+ 
+diff --git a/src/fast/backends/gfx_opengl.cpp b/src/fast/backends/gfx_opengl.cpp
+index 9148796..29157cc 100644
+--- a/src/fast/backends/gfx_opengl.cpp
++++ b/src/fast/backends/gfx_opengl.cpp
+@@ -4,6 +4,7 @@
+ #include <stdint.h>
+ #include <stdbool.h>
+ #include <stdio.h>
++#include <string.h>
+ 
+ #include <map>
+ #include <unordered_map>
+@@ -27,7 +28,60 @@
+ #include "fast/interpreter.h"
+ #include "ship/config/ConsoleVariable.h"
+ 
++#ifdef USE_GLES2
++// OpenGL ES 2.0: unsized color formats only, no packed depth-stencil (N64 games
++// don't need stencil, so a 16-bit depth buffer), no MSAA, no framebuffer blits
++// (see BlitColor), no depth readback.
++#undef GL_RGBA8
++#define GL_RGBA8 GL_RGBA
++#undef GL_RGB8
++#define GL_RGB8 GL_RGB
++#undef GL_DEPTH24_STENCIL8
++#define GL_DEPTH24_STENCIL8 GL_DEPTH_COMPONENT16
++#undef GL_DEPTH_STENCIL_ATTACHMENT
++#define GL_DEPTH_STENCIL_ATTACHMENT GL_DEPTH_ATTACHMENT
++#define glRenderbufferStorageMultisample(target, samples, format, w, h) glRenderbufferStorage(target, format, w, h)
++// only referenced on paths GLES2 returns early from (BlitColor replaces them)
++#define GL_READ_FRAMEBUFFER GL_FRAMEBUFFER
++#define GL_DRAW_FRAMEBUFFER GL_FRAMEBUFFER
++#define GL_DEPTH_STENCIL 0
++#define GL_UNSIGNED_INT_24_8 0
++#define glBlitFramebuffer(...) ((void)0)
++#define glReadBuffer(mode) ((void)0)
++#endif
++
++#if defined(USE_GLES2) && !defined(GL_TEXTURE_MAX_LEVEL)
++#define GL_TEXTURE_MAX_LEVEL 0x813D // only in code paths ES 2.0 never takes
++#endif
++
+ namespace Fast {
++// Element count the linked program reports for an array uniform (0 if it is not
++// active). Drivers may drop unused trailing elements (Mesa reports
++// texture_width[2] as size 1 when only tex0 is read), and some GLES2
++// implementations (EKA2L1) then reject a glUniform*v with a larger count as
++// GL_INVALID_OPERATION, leaving the uniform at 0: textured rectangles (text,
++// HUD, backgrounds) vanished. The uploads below never pass more than this.
++static GLint ActiveUniformSize(GLuint program, const char* name) {
++    GLint count = 0;
++    glGetProgramiv(program, GL_ACTIVE_UNIFORMS, &count);
++    const size_t len = strlen(name);
++    for (GLint i = 0; i < count; i++) {
++        char buf[128];
++        GLsizei written = 0;
++        GLint size = 0;
++        GLenum type = 0;
++        glGetActiveUniform(program, (GLuint)i, sizeof(buf), &written, &size, &type, buf);
++        if (strncmp(buf, name, len) == 0 && (buf[len] == '\0' || buf[len] == '[')) {
++            return size;
++        }
++    }
++    return 0;
++}
++
++// (have == 0: not found by name, so trust the caller)
++static inline GLsizei UniformCount(GLsizei want, GLint have) {
++    return (have > 0 && have < want) ? (GLsizei)have : want;
++}
+ int GfxRenderingAPIOGL::GetMaxTextureSize() {
+     GLint max_texture_size;
+     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture_size);
+@@ -67,7 +121,8 @@ void GfxRenderingAPIOGL::SetPerDrawUniforms() {
+ 
+     // Combiner constants (uniform state is per-program in GL, so upload each draw)
+     if (mCurrentShaderProgram->combiner_inputs_location >= 0) {
+-        glUniform4fv(mCurrentShaderProgram->combiner_inputs_location, mCurrentShaderProgram->numInputs,
++        glUniform4fv(mCurrentShaderProgram->combiner_inputs_location,
++                     UniformCount(mCurrentShaderProgram->numInputs, mCurrentShaderProgram->combiner_inputs_size),
+                      &mCombinerUniforms.inputs[0][0]);
+     }
+     if (mCurrentShaderProgram->fog_color_location >= 0) {
+@@ -77,16 +132,18 @@ void GfxRenderingAPIOGL::SetPerDrawUniforms() {
+         glUniform4fv(mCurrentShaderProgram->grayscale_color_location, 1, mCombinerUniforms.grayscale_color);
+     }
+     if (mCurrentShaderProgram->uv_transform_location >= 0) {
+-        glUniform4fv(mCurrentShaderProgram->uv_transform_location, 2, &mCombinerUniforms.uv_transform[0][0]);
++        glUniform4fv(mCurrentShaderProgram->uv_transform_location,
++                     UniformCount(2, mCurrentShaderProgram->uv_transform_size), &mCombinerUniforms.uv_transform[0][0]);
+     }
+     if (mCurrentShaderProgram->tex_clamp_location >= 0) {
+-        glUniform4fv(mCurrentShaderProgram->tex_clamp_location, 2, &mCombinerUniforms.texture_clamp[0][0]);
++        glUniform4fv(mCurrentShaderProgram->tex_clamp_location, UniformCount(2, mCurrentShaderProgram->tex_clamp_size), &mCombinerUniforms.texture_clamp[0][0]);
+     }
+     if (mCurrentShaderProgram->fog_params_location >= 0) {
+         glUniform4fv(mCurrentShaderProgram->fog_params_location, 1, mCombinerUniforms.fog_params);
+     }
+     if (mCurrentShaderProgram->palette_params_location >= 0) {
+-        glUniform4fv(mCurrentShaderProgram->palette_params_location, 2, &mCombinerUniforms.palette_params[0][0]);
++        glUniform4fv(mCurrentShaderProgram->palette_params_location,
++                     UniformCount(2, mCurrentShaderProgram->palette_params_size), &mCombinerUniforms.palette_params[0][0]);
+     }
+     if (mCurrentShaderProgram->lod_params_location >= 0) {
+         glUniform4fv(mCurrentShaderProgram->lod_params_location, 1, mCombinerUniforms.lod_params);
+@@ -95,12 +152,14 @@ void GfxRenderingAPIOGL::SetPerDrawUniforms() {
+         glUniform4fv(mCurrentShaderProgram->debug_tint_location, 1, mCombinerUniforms.debug_tint);
+     }
+     if (mCurrentShaderProgram->custom_location >= 0) {
+-        glUniform4fv(mCurrentShaderProgram->custom_location, GFX_NUM_CUSTOM_UNIFORMS, &mCustomUniforms.regs[0][0]);
++        glUniform4fv(mCurrentShaderProgram->custom_location,
++                     UniformCount(GFX_NUM_CUSTOM_UNIFORMS, mCurrentShaderProgram->custom_size), &mCustomUniforms.regs[0][0]);
+     }
+ 
+     // Vertex transform: matrix palette + y flip
+     if (mCurrentShaderProgram->mtx_palette_location >= 0) {
+-        glUniform4fv(mCurrentShaderProgram->mtx_palette_location, GFX_MTX_PALETTE_SIZE * 4,
++        glUniform4fv(mCurrentShaderProgram->mtx_palette_location,
++                     UniformCount(GFX_MTX_PALETTE_SIZE * 4, mCurrentShaderProgram->mtx_palette_size),
+                      &mTransformUniforms.mtx_palette[0][0][0]);
+         glUniform4fv(mCurrentShaderProgram->y_scale_location, 1, mTransformUniforms.y_scale);
+     }
+@@ -111,10 +170,17 @@ void GfxRenderingAPIOGL::SetPerDrawUniforms() {
+     // Lighting/texgen uniforms (vertex shader)
+     if (mCurrentShaderProgram->lights_location >= 0) {
+         glUniform4fv(mCurrentShaderProgram->ambient_location, 1, mLightingUniforms.ambient);
+-        glUniform1i(mCurrentShaderProgram->num_lights_location, mLightingUniforms.num_lights);
+-        if (mLightingUniforms.num_lights > 0) {
+-            glUniform4fv(mCurrentShaderProgram->lights_location, mLightingUniforms.num_lights * 3,
+-                         &mLightingUniforms.lights[0][0][0]);
++#ifdef USE_GLES2
++        // uLights holds 7 lights (21 vectors) on ES 2.0: VideoCore's vertex
++        // shaders have 136 uniform vectors in all
++        const int numLights = std::min<int>(mLightingUniforms.num_lights, 7);
++#else
++        const int numLights = mLightingUniforms.num_lights;
++#endif
++        glUniform1i(mCurrentShaderProgram->num_lights_location, numLights);
++        if (numLights > 0) {
++            glUniform4fv(mCurrentShaderProgram->lights_location,
++                         UniformCount(numLights * 3, mCurrentShaderProgram->lights_size), &mLightingUniforms.lights[0][0][0]);
+         }
+         if (mCurrentShaderProgram->mv_rows_location >= 0) {
+             glUniform4fv(mCurrentShaderProgram->mv_rows_location, 3, &mLightingUniforms.mv_rows[0][0]);
+@@ -133,13 +199,16 @@ void GfxRenderingAPIOGL::SetPerDrawUniforms() {
+ 
+     if (mCurrentShaderProgram->usedTextures[0] || mCurrentShaderProgram->usedTextures[1]) {
+         GLint filtering[2] = { textures[mCurrentTextureIds[0]].filtering, textures[mCurrentTextureIds[1]].filtering };
+-        glUniform1iv(mCurrentShaderProgram->texture_filtering_location, 2, filtering);
++        glUniform1iv(mCurrentShaderProgram->texture_filtering_location,
++                     UniformCount(2, mCurrentShaderProgram->texture_filtering_size), filtering);
+ 
+         GLint width[2] = { textures[mCurrentTextureIds[0]].width, textures[mCurrentTextureIds[1]].width };
+-        glUniform1iv(mCurrentShaderProgram->texture_width_location, 2, width);
++        glUniform1iv(mCurrentShaderProgram->texture_width_location,
++                     UniformCount(2, mCurrentShaderProgram->texture_width_size), width);
+ 
+         GLint height[2] = { textures[mCurrentTextureIds[0]].height, textures[mCurrentTextureIds[1]].height };
+-        glUniform1iv(mCurrentShaderProgram->texture_height_location, 2, height);
++        glUniform1iv(mCurrentShaderProgram->texture_height_location,
++                     UniformCount(2, mCurrentShaderProgram->texture_height_size), height);
+     }
+ }
+ 
+@@ -331,6 +400,13 @@ std::string GfxRenderingAPIOGL::BuildFsShader(const CCFeatures& cc_features) {
+         { "BACKEND_METAL", false },
+         { "BACKEND_DIRECTX", false },
+         { "VERTEX_SHADER", false },
++#ifdef USE_GLES2
++        { "gles2", true },
++        { "lod_derivs", mHasDerivatives },
++#else
++        { "gles2", false },
++        { "lod_derivs", true },
++#endif
+         { "o_c", M_ARRAY(cc_features.c, int, 2, 2, 4) },
+         { "o_alpha", cc_features.opt_alpha },
+         { "o_fog", cc_features.opt_fog },
+@@ -385,6 +461,13 @@ std::string GfxRenderingAPIOGL::BuildFsShader(const CCFeatures& cc_features) {
+         { "core_opengl", true },
+         { "texture", "texture" },
+         { "vOutColor", "vOutColor" },
++#elif defined(USE_GLES2)
++        { "GLSL_VERSION", "#version 100\nprecision mediump float;" },
++        { "attr", "varying" },
++        { "opengles", false },
++        { "core_opengl", false },
++        { "texture", "texture2D" },
++        { "vOutColor", "gl_FragColor" },
+ #elif defined(USE_OPENGLES)
+ #ifdef __EMSCRIPTEN__
+         { "GLSL_VERSION", "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;" },
+@@ -409,6 +492,18 @@ std::string GfxRenderingAPIOGL::BuildFsShader(const CCFeatures& cc_features) {
+     for (const auto& [var, value] : Fast::gfx_get_shader_setting_values(cc_features.shader_id)) {
+         mContext[var] = value;
+     }
++#ifdef USE_GLES2
++    // GLSL ES 1.00: no gl_FragDepth (prim depth), no textureLod in fragment
++    // shaders (native mip chains); the N64 LOD fraction needs dFdx/dFdy, which
++    // come from GL_OES_standard_derivatives where the GPU has it
++    // (MIP_LOD and a GPU without derivatives are handled in the template: gles2,
++    // lod_derivs)
++    mContext["srgb_mode"] = false;
++    mContext["o_prim_depth"] = false;
++    mContext["GLSL_VERSION"] =
++        std::string("#version 100\n") +
++        (mHasDerivatives ? "#extension GL_OES_standard_derivatives : enable\n" : "") + "precision mediump float;";
++#endif
+     processor.populate(mContext);
+     auto init = std::make_shared<Ship::ResourceInitData>();
+     init->Type = (uint32_t)Ship::ResourceType::Shader;
+@@ -434,6 +529,16 @@ std::string GfxRenderingAPIOGL::BuildFsShader(const CCFeatures& cc_features) {
+     processor.bind_include_loader(opengl_include_fs);
+     auto result = processor.process();
+     Fast::gfx_register_shader_settings(cc_features.shader_id, processor.settings());
++#ifdef USE_GLES2
++    // no textureSize() in GLSL ES 1.00: masks are sampled at the main texture's size
++    for (int i = 0; i < 2; i++) {
++        const std::string from = "textureSize(uTexMask" + std::to_string(i) + ", 0)";
++        const std::string to = "vec2(texture_width[" + std::to_string(i) + "], texture_height[" + std::to_string(i) + "])";
++        for (size_t p; (p = result.find(from)) != std::string::npos;) {
++            result.replace(p, from.size(), to);
++        }
++    }
++#endif
+     // SPDLOG_INFO("=========== FRAGMENT SHADER ============");
+     // SPDLOG_INFO(result);
+     // SPDLOG_INFO("========================================");
+@@ -456,6 +561,11 @@ static std::string BuildVsShader(const CCFeatures& cc_features) {
+                                      { "BACKEND_METAL", false },
+                                      { "BACKEND_DIRECTX", false },
+                                      { "VERTEX_SHADER", true },
++#ifdef USE_GLES2
++                                     { "gles2", true },
++#else
++                                     { "gles2", false },
++#endif
+                                      { "o_textures", M_ARRAY(cc_features.usedTextures, bool, 2) },
+                                      { "o_clamp", M_ARRAY(cc_features.clamp, bool, 2, 2) },
+                                      { "o_fog", cc_features.opt_fog },
+@@ -474,6 +584,11 @@ static std::string BuildVsShader(const CCFeatures& cc_features) {
+                                      { "attr", "in" },
+                                      { "out", "out" },
+                                      { "opengles", false }
++#elif defined(USE_GLES2)
++                                     { "GLSL_VERSION", "#version 100" },
++                                     { "attr", "attribute" },
++                                     { "out", "varying" },
++                                     { "opengles", false }
+ #elif defined(USE_OPENGLES)
+                                      { "GLSL_VERSION", "#version 300 es" },
+                                      { "attr", "in" },
+@@ -526,6 +641,21 @@ void GfxRenderingAPIOGL::ClearShaderCache() {
+     mShaderProgramPool.clear();
+ }
+ 
++#ifdef TARGET_E7
++// there's no console on the phone: put a failed shader and its log next to the
++// game data (shader_fail_vs.glsl / shader_fail_fs.glsl) and in the log
++template <typename Buf> static void E7ReportShaderFailure(const char* stage, const Buf& src, const char* log) {
++    std::string path = std::string("shader_fail_") + stage + ".glsl";
++    if (FILE* f = fopen(path.c_str(), "wb")) {
++        fwrite(src.data(), 1, src.size(), f);
++        fprintf(f, "\n/* compile log:\n%s\n*/\n", log);
++        fclose(f);
++    }
++    SPDLOG_ERROR("{} shader compilation failed: {}", stage, log);
++    spdlog::default_logger()->flush();
++}
++#endif
++
+ ShaderProgram* GfxRenderingAPIOGL::CreateAndLoadNewShader(uint64_t shader_id0, uint64_t shader_id1) {
+     CCFeatures cc_features;
+     gfx_cc_get_features(shader_id0, shader_id1, &cc_features);
+@@ -544,8 +674,11 @@ ShaderProgram* GfxRenderingAPIOGL::CreateAndLoadNewShader(uint64_t shader_id0, u
+         glGetShaderiv(vertex_shader, GL_INFO_LOG_LENGTH, &max_length);
+         char error_log[1024];
+         // fprintf(stderr, "Vertex shader compilation failed\n");
+-        glGetShaderInfoLog(vertex_shader, max_length, &max_length, &error_log[0]);
++        glGetShaderInfoLog(vertex_shader, sizeof(error_log), &max_length, &error_log[0]);
+         // fprintf(stderr, "%s\n", &error_log[0]);
++#ifdef TARGET_E7
++        E7ReportShaderFailure("vs", vs_buf, error_log);
++#endif
+         abort();
+     }
+ 
+@@ -558,8 +691,11 @@ ShaderProgram* GfxRenderingAPIOGL::CreateAndLoadNewShader(uint64_t shader_id0, u
+         glGetShaderiv(fragment_shader, GL_INFO_LOG_LENGTH, &max_length);
+         char error_log[1024];
+         fprintf(stderr, "Fragment shader compilation failed\n");
+-        glGetShaderInfoLog(fragment_shader, max_length, &max_length, &error_log[0]);
++        glGetShaderInfoLog(fragment_shader, sizeof(error_log), &max_length, &error_log[0]);
+         fprintf(stderr, "%s\n", &error_log[0]);
++#ifdef TARGET_E7
++        E7ReportShaderFailure("fs", fs_buf, error_log);
++#endif
+         abort();
+     }
+ 
+@@ -649,6 +785,16 @@ ShaderProgram* GfxRenderingAPIOGL::CreateAndLoadNewShader(uint64_t shader_id0, u
+     prg->lod_params_location = glGetUniformLocation(shader_program, "uLodParams");
+     prg->debug_tint_location = glGetUniformLocation(shader_program, "uDebugTint");
+     prg->custom_location = glGetUniformLocation(shader_program, "uCustom");
++    prg->texture_width_size = ActiveUniformSize(shader_program, "texture_width");
++    prg->texture_height_size = ActiveUniformSize(shader_program, "texture_height");
++    prg->texture_filtering_size = ActiveUniformSize(shader_program, "texture_filtering");
++    prg->combiner_inputs_size = ActiveUniformSize(shader_program, "uInputs");
++    prg->lights_size = ActiveUniformSize(shader_program, "uLights");
++    prg->uv_transform_size = ActiveUniformSize(shader_program, "uUvTransform");
++    prg->tex_clamp_size = ActiveUniformSize(shader_program, "uTexClamp");
++    prg->mtx_palette_size = ActiveUniformSize(shader_program, "uMtxPalette");
++    prg->palette_params_size = ActiveUniformSize(shader_program, "uPaletteParams");
++    prg->custom_size = ActiveUniformSize(shader_program, "uCustom");
+ 
+     LoadShader(prg);
+ 
+@@ -731,11 +877,13 @@ void GfxRenderingAPIOGL::UploadTexture(const uint8_t* rgba32_buf, uint32_t width
+     TextureInfo& info = textures[mCurrentTextureIds[mCurrentTile]];
+     info.width = width;
+     info.height = height;
++#ifndef USE_GLES2
+     if (info.mip_levels > 1) {
+         // Recycled texture id previously held a mip chain; restrict sampling to
+         // the base level so the texture stays complete.
+         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+     }
++#endif
+     info.mip_levels = 1;
+     info.auto_mipmaps = false;
+ }
+@@ -745,6 +893,15 @@ void GfxRenderingAPIOGL::UploadTextureMip(const uint8_t* rgba32_buf, uint32_t wi
+     if (width == 0 || height == 0) {
+         return;
+     }
++#ifdef USE_GLES2
++    // no GL_TEXTURE_MAX_LEVEL on ES 2.0: an incomplete chain would sample black,
++    // so keep only the base level
++    if (level != 0) {
++        return;
++    }
++    UploadTexture(rgba32_buf, width, height);
++    return;
++#endif
+     glTexImage2D(GL_TEXTURE_2D, level, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba32_buf);
+     if (level == 0) {
+         TextureInfo& info = textures[mCurrentTextureIds[mCurrentTile]];
+@@ -760,7 +917,9 @@ void GfxRenderingAPIOGL::UploadTextureMip(const uint8_t* rgba32_buf, uint32_t wi
+     }
+ }
+ 
+-#ifdef USE_OPENGLES
++#ifdef USE_GLES2
++#define GL_MIRROR_CLAMP_TO_EDGE GL_MIRRORED_REPEAT // closest GLES2 has
++#elif defined(USE_OPENGLES)
+ // 0x8743 is INVALID_ENUM on ES3/WebGL2; mirrored repeat is the closest valid mode
+ #define GL_MIRROR_CLAMP_TO_EDGE GL_MIRRORED_REPEAT
+ #endif
+@@ -931,6 +1090,7 @@ void GfxRenderingAPIOGL::DrawTriangles(float buf_vbo[], size_t buf_vbo_len, size
+     // printf("flushing %d tris\n", buf_vbo_num_tris);
+     glBufferData(GL_ARRAY_BUFFER, sizeof(float) * buf_vbo_len, buf_vbo, GL_STREAM_DRAW);
+ 
++#ifndef USE_GLES2 // E7 framebuffers have a 16-bit depth buffer and no stencil
+     if (mCurrentZmodeDecal && !mCurrentStrictDecal && mCurrentDepthTest) {
+         // The RDP draws a decal only where the depth buffer already holds a surface close
+         // to it; polygon offset alone also draws it over anything farther away, so a decal
+@@ -959,13 +1119,81 @@ void GfxRenderingAPIOGL::DrawTriangles(float buf_vbo[], size_t buf_vbo_len, size
+         glDisable(GL_STENCIL_TEST);
+         return;
+     }
++#endif
+     glDrawArrays(GL_TRIANGLES, 0, 3 * buf_vbo_num_tris);
+ }
+ 
++#ifdef TARGET_E7
++static GfxRenderingAPIOGL* sE7Api = nullptr;
++
++void GfxRenderingAPIOGL::E7ForeignBegin() {
++    glGetIntegerv(GL_VIEWPORT, mE7Viewport);
++    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &mE7Fbo);
++    mE7Depth = glIsEnabled(GL_DEPTH_TEST);
++    mE7Blend = glIsEnabled(GL_BLEND);
++    mE7Cull = glIsEnabled(GL_CULL_FACE);
++    mE7Scissor = glIsEnabled(GL_SCISSOR_TEST);
++    mE7PrevShader = mLastLoadedShader;
++    UnloadShader(mE7PrevShader); // disables its attribute arrays
++    glBindBuffer(GL_ARRAY_BUFFER, 0);
++    glBindFramebuffer(GL_FRAMEBUFFER, 0);
++    glDisable(GL_DEPTH_TEST);
++    glDisable(GL_CULL_FACE);
++    glDisable(GL_SCISSOR_TEST);
++    glActiveTexture(GL_TEXTURE0);
++}
++
++void GfxRenderingAPIOGL::E7ForeignEnd() {
++    glBindFramebuffer(GL_FRAMEBUFFER, mE7Fbo);
++    glViewport(mE7Viewport[0], mE7Viewport[1], mE7Viewport[2], mE7Viewport[3]);
++    mE7Depth ? glEnable(GL_DEPTH_TEST) : glDisable(GL_DEPTH_TEST);
++    mE7Blend ? glEnable(GL_BLEND) : glDisable(GL_BLEND);
++    mE7Cull ? glEnable(GL_CULL_FACE) : glDisable(GL_CULL_FACE);
++    mE7Scissor ? glEnable(GL_SCISSOR_TEST) : glDisable(GL_SCISSOR_TEST);
++    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
++    glBindBuffer(GL_ARRAY_BUFFER, mOpenglVbo);
++    if (mE7PrevShader != nullptr) {
++        glUseProgram(mE7PrevShader->openglProgramId);
++        VertexArraySetAttribs(mE7PrevShader);
++        mLastLoadedShader = mE7PrevShader;
++    } else {
++        glUseProgram(0);
++    }
++    for (int i = SHADER_MAX_TEXTURES - 1; i >= 0; i--) {
++        glActiveTexture(GL_TEXTURE0 + i);
++        glBindTexture(GL_TEXTURE_2D, mLastBoundTextures[i]);
++    }
++    if (mLastActiveTexture >= 0) {
++        glActiveTexture(GL_TEXTURE0 + mLastActiveTexture);
++    }
++}
++
++extern "C" void e7_gl_foreign_begin(void) {
++    if (sE7Api != nullptr) {
++        sE7Api->E7ForeignBegin();
++    }
++}
++
++extern "C" void e7_gl_foreign_end(void) {
++    if (sE7Api != nullptr) {
++        sE7Api->E7ForeignEnd();
++    }
++}
++#endif
++
+ void GfxRenderingAPIOGL::Init() {
+-#if !defined(__linux__) && !defined(__OpenBSD__) && !defined(USE_OPENGLES)
++#if !defined(__linux__) && !defined(__OpenBSD__) && !defined(USE_OPENGLES) && !defined(USE_GLES2)
+     glewInit();
+ #endif
++#ifdef TARGET_E7
++    sE7Api = this;
++#endif
++#ifdef USE_GLES2
++    {
++        const char* ext = (const char*)glGetString(GL_EXTENSIONS);
++        mHasDerivatives = ext != nullptr && strstr(ext, "GL_OES_standard_derivatives") != nullptr;
++    }
++#endif
+ 
+     glGenBuffers(1, &mOpenglVbo);
+     glBindBuffer(GL_ARRAY_BUFFER, mOpenglVbo);
+@@ -975,7 +1203,7 @@ void GfxRenderingAPIOGL::Init() {
+     glBindVertexArray(mOpenglVao);
+ #endif
+ 
+-#ifndef USE_OPENGLES // not supported on gles
++#if !defined(USE_OPENGLES) && !defined(USE_GLES2) // not supported on gles
+     glEnable(GL_DEPTH_CLAMP);
+ #endif
+     glDepthFunc(GL_LEQUAL);
+@@ -995,8 +1223,120 @@ void GfxRenderingAPIOGL::Init() {
+ 
+     mPixelDepthRbSize = 1;
+ 
++#ifdef USE_GLES2
++    mMaxMsaaLevel = 1;
++
++    static const char* blitVs = "attribute vec2 aPos;\nattribute vec2 aUv;\nvarying vec2 vUv;\n"
++                                "void main() { vUv = aUv; gl_Position = vec4(aPos, 0.0, 1.0); }\n";
++    static const char* blitFs = "precision mediump float;\nuniform sampler2D uTex;\nvarying vec2 vUv;\n"
++                                "void main() { gl_FragColor = texture2D(uTex, vUv); }\n";
++    GLuint vs = glCreateShader(GL_VERTEX_SHADER);
++    glShaderSource(vs, 1, &blitVs, nullptr);
++    glCompileShader(vs);
++    GLuint fs = glCreateShader(GL_FRAGMENT_SHADER);
++    glShaderSource(fs, 1, &blitFs, nullptr);
++    glCompileShader(fs);
++    mBlitProgram = glCreateProgram();
++    glAttachShader(mBlitProgram, vs);
++    glAttachShader(mBlitProgram, fs);
++    glLinkProgram(mBlitProgram);
++    glDeleteShader(vs);
++    glDeleteShader(fs);
++    mBlitPosLoc = glGetAttribLocation(mBlitProgram, "aPos");
++    mBlitUvLoc = glGetAttribLocation(mBlitProgram, "aUv");
++    glUseProgram(mBlitProgram);
++    glUniform1i(glGetUniformLocation(mBlitProgram, "uTex"), 0);
++    glUseProgram(0);
++#else
+     glGetIntegerv(GL_MAX_SAMPLES, &mMaxMsaaLevel);
++#endif
++}
++
++#ifdef USE_GLES2
++// Stand-in for glBlitFramebuffer (color only, nearest). Coordinates are in
++// pixels like the GL call; a flipped source rect flips the image. A source
++// without a color texture (the window, fb 0) is copied unscaled with
++// glCopyTexSubImage2D instead.
++void GfxRenderingAPIOGL::BlitColor(int fb_src_id, int fb_dst_id, int srcX0, int srcY0, int srcX1, int srcY1,
++                                   int dstX0, int dstY0, int dstX1, int dstY1) {
++    const FramebufferOGL& src = mFrameBuffers[fb_src_id];
++    const FramebufferOGL& dst = mFrameBuffers[fb_dst_id];
++
++    if (fb_src_id == 0) {
++        if (fb_dst_id == 0) {
++            return;
++        }
++        glBindFramebuffer(GL_FRAMEBUFFER, src.fbo);
++        glActiveTexture(GL_TEXTURE0);
++        glBindTexture(GL_TEXTURE_2D, dst.clrbuf);
++        const int w = std::min(std::abs(srcX1 - srcX0), std::abs(dstX1 - dstX0));
++        const int h = std::min(std::abs(srcY1 - srcY0), std::abs(dstY1 - dstY0));
++        glCopyTexSubImage2D(GL_TEXTURE_2D, 0, std::min(dstX0, dstX1), std::min(dstY0, dstY1), std::min(srcX0, srcX1),
++                            std::min(srcY0, srcY1), w, h);
++    } else {
++        GLint viewport[4];
++        glGetIntegerv(GL_VIEWPORT, viewport);
++        const GLboolean depth = glIsEnabled(GL_DEPTH_TEST);
++        const GLboolean blend = glIsEnabled(GL_BLEND);
++        const GLboolean cull = glIsEnabled(GL_CULL_FACE);
++        glDisable(GL_DEPTH_TEST);
++        glDisable(GL_BLEND);
++        glDisable(GL_CULL_FACE);
++
++        glBindFramebuffer(GL_FRAMEBUFFER, dst.fbo);
++        glViewport(0, 0, dst.width, dst.height);
++
++        // destination rect in clip space, source rect in texture space
++        const float x0 = 2.0f * dstX0 / dst.width - 1.0f, x1 = 2.0f * dstX1 / dst.width - 1.0f;
++        const float y0 = 2.0f * dstY0 / dst.height - 1.0f, y1 = 2.0f * dstY1 / dst.height - 1.0f;
++        const float u0 = (float)srcX0 / src.width, u1 = (float)srcX1 / src.width;
++        const float v0 = (float)srcY0 / src.height, v1 = (float)srcY1 / src.height;
++        const float quad[] = { x0, y0, u0, v0, x1, y0, u1, v0, x0, y1, u0, v1, x1, y1, u1, v1 };
++
++        // the quad comes from client memory; Fast3D's attribute setup is redone below
++        ShaderProgram* prevShader = mLastLoadedShader;
++        UnloadShader(prevShader);
++        glBindBuffer(GL_ARRAY_BUFFER, 0);
++        glUseProgram(mBlitProgram);
++        glActiveTexture(GL_TEXTURE0);
++        glBindTexture(GL_TEXTURE_2D, src.clrbuf);
++        glEnableVertexAttribArray(mBlitPosLoc);
++        glEnableVertexAttribArray(mBlitUvLoc);
++        glVertexAttribPointer(mBlitPosLoc, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), quad);
++        glVertexAttribPointer(mBlitUvLoc, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), quad + 2);
++        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++        glDisableVertexAttribArray(mBlitPosLoc);
++        glDisableVertexAttribArray(mBlitUvLoc);
++        glBindBuffer(GL_ARRAY_BUFFER, mOpenglVbo);
++
++        glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
++        if (depth) {
++            glEnable(GL_DEPTH_TEST);
++        }
++        if (blend) {
++            glEnable(GL_BLEND);
++        }
++        if (cull) {
++            glEnable(GL_CULL_FACE);
++        }
++        // put Fast3D's program and attributes back
++        if (prevShader != nullptr) {
++            glUseProgram(prevShader->openglProgramId);
++            VertexArraySetAttribs(prevShader);
++            mLastLoadedShader = prevShader;
++        } else {
++            glUseProgram(0);
++        }
++    }
++
++    // restore texture unit state Fast3D has cached
++    glActiveTexture(GL_TEXTURE0);
++    glBindTexture(GL_TEXTURE_2D, mLastBoundTextures[0]);
++    if (mLastActiveTexture >= 0) {
++        glActiveTexture(GL_TEXTURE0 + mLastActiveTexture);
++    }
+ }
++#endif
+ 
+ void GfxRenderingAPIOGL::OnResize() {
+ }
+@@ -1144,8 +1484,10 @@ void GfxRenderingAPIOGL::ClearDepthRegion(int x, int y, int w, int h) {
+ void GfxRenderingAPIOGL::ResolveMSAAColorBuffer(int fb_id_target, int fb_id_source) {
+     FramebufferOGL& fb_dst = mFrameBuffers[fb_id_target];
+     FramebufferOGL& fb_src = mFrameBuffers[fb_id_source];
++#ifndef USE_GLES2
+     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fb_dst.fbo);
+     glBindFramebuffer(GL_READ_FRAMEBUFFER, fb_src.fbo);
++#endif
+ 
+     // Disabled for blit
+     if (mLastScissorEnabled != 0) {
+@@ -1153,9 +1495,15 @@ void GfxRenderingAPIOGL::ResolveMSAAColorBuffer(int fb_id_target, int fb_id_sour
+         glDisable(GL_SCISSOR_TEST);
+     }
+ 
++#ifdef USE_GLES2
++    // no MSAA here, so this is a plain (scaled) copy
++    BlitColor(fb_id_source, fb_id_target, 0, 0, fb_src.width, fb_src.height, 0, 0, fb_dst.width, fb_dst.height);
++    glBindFramebuffer(GL_FRAMEBUFFER, mFrameBuffers[mCurrentFrameBuffer].fbo);
++#else
+     glBlitFramebuffer(0, 0, fb_src.width, fb_src.height, 0, 0, fb_dst.width, fb_dst.height, GL_COLOR_BUFFER_BIT,
+                       GL_NEAREST);
+     glBindFramebuffer(GL_FRAMEBUFFER, mCurrentFrameBuffer);
++#endif
+ 
+     if (mLastScissorEnabled != 1) {
+         mLastScissorEnabled = 1;
+@@ -1209,6 +1557,17 @@ void GfxRenderingAPIOGL::CopyFramebuffer(int fb_dst_id, int fb_src_id, int srcX0
+         glDisable(GL_SCISSOR_TEST);
+     }
+ 
++#ifdef USE_GLES2
++    // no MSAA buffers here, and no glBlitFramebuffer/glReadBuffer
++    BlitColor(fb_src_id, fb_dst_id, srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1);
++    glBindFramebuffer(GL_FRAMEBUFFER, mFrameBuffers[mCurrentFrameBuffer].fbo);
++    if (mLastScissorEnabled != 1) {
++        mLastScissorEnabled = 1;
++        glEnable(GL_SCISSOR_TEST);
++    }
++    return;
++#endif
++
+     // For msaa enabled buffers we can't perform a scaled blit to a simple sample buffer
+     // First do an unscaled blit to a msaa resolved buffer
+     if (src.height != dst.height && src.width != dst.width && src.msaa_level > 1) {
+@@ -1285,6 +1644,14 @@ GfxRenderingAPIOGL::GetPixelDepth(int fb_id, const std::set<std::pair<float, flo
+ 
+     FramebufferOGL& fb = mFrameBuffers[fb_id];
+ 
++#ifdef USE_GLES2
++    // GLES2 can't read depth back: report every point as far away (unoccluded)
++    for (const auto& coord : coordinates) {
++        res.emplace(coord, (uint16_t)0xFFFC);
++    }
++    return res;
++#endif
++
+     // When looking up one value and the framebuffer is single-sampled, we can read pixels directly
+     // Otherwise we need to blit first to a new buffer then read it
+     if (coordinates.size() == 1 && fb.msaa_level <= 1) {
+diff --git a/src/fast/interpreter.cpp b/src/fast/interpreter.cpp
+index 1c16baa..869da18 100644
+--- a/src/fast/interpreter.cpp
++++ b/src/fast/interpreter.cpp
+@@ -141,14 +141,100 @@ Interpreter::~Interpreter() {
+ }
+ 
+ static std::weak_ptr<Interpreter> mInstance;
++// The display-list handlers below run inside Interpreter::Run, while the window's
++// shared_ptr keeps the instance alive: a plain pointer saves a weak_ptr::lock()
++// (an atomic/mutex add-ref + release) on every command.
++static Interpreter* mInstanceRaw;
+ // Set a cached pointer to the instance so we don't need to go through the window every time
+ void GfxSetInstance(std::shared_ptr<Interpreter> gfx) {
+     mInstance = gfx;
++    mInstanceRaw = gfx.get();
+ }
+ 
+ // N64 prim_depth is 15-bit (0 near, 0x7FFF far).
+ static constexpr float N64_PRIM_DEPTH_MAX = 32767.0f;
+ 
++// Display lists name textures by "__OTR__path" strings and are replayed every
++// frame. Resolving the path through the ResourceManager each time (string
++// build + hash, a locked map lookup, shared_ptr copies, which are mutex-based
++// on ARMv6/Symbian) cost ~10% of a race frame on the Nokia E7. Remember the
++// resource per string address: checked against the string, held weakly so an
++// unloaded resource is still freed, dropped with the texture cache.
++namespace {
++struct TextureLookupEntry {
++    std::string path;
++    std::weak_ptr<Fast::Texture> tex;
++    Fast::Texture* raw;
++};
++std::unordered_map<const char*, TextureLookupEntry> sTextureLookup;
++} // namespace
++
++namespace {
++struct RawLookupEntry {
++    std::string path;
++    std::weak_ptr<Ship::IResource> res;
++    void* raw;
++};
++std::unordered_map<const char*, RawLookupEntry> sRawLookup;
++} // namespace
++
++// the same for the vertex / display list "__OTR__path" commands
++static void* LookupResourceRawPointer(const char* path) {
++    auto it = sRawLookup.find(path);
++    if (it != sRawLookup.end() && it->second.path == path && !it->second.res.expired()) {
++        return it->second.raw;
++    }
++    auto res = Ship::Context::GetRawInstance()->GetResourceManager()->LoadResource(path);
++    if (res == nullptr) {
++        return nullptr;
++    }
++    void* raw = res->GetRawPointer();
++    sRawLookup[path] = RawLookupEntry{ path, res, raw };
++    return raw;
++}
++
++// the same for the CRC64-hash commands (display list calls / branches, vertices,
++// lights): ResourceManager::GetResourceRawPointer(hash) goes through LoadResource
++// and its cache mutex + shared_ptr copies, ~350 times a frame in a 4P race
++namespace {
++struct HashLookupEntry {
++    std::weak_ptr<Ship::IResource> res;
++    void* raw;
++};
++std::unordered_map<uint64_t, HashLookupEntry> sHashLookup;
++} // namespace
++
++static void* LookupResourceRawPointer(uint64_t hash) {
++    auto it = sHashLookup.find(hash);
++    if (it != sHashLookup.end() && !it->second.res.expired()) {
++        return it->second.raw;
++    }
++    auto res = Ship::Context::GetRawInstance()->GetResourceManager()->LoadResource(hash);
++    if (res == nullptr) {
++        return nullptr;
++    }
++    void* raw = res->GetRawPointer();
++    sHashLookup[hash] = HashLookupEntry{ res, raw };
++    return raw;
++}
++
++// A hit returns the plain pointer: expired() reads the use count without the
++// lock that weak_ptr::lock() and the shared_ptr release take (mutex-based
++// shared_ptr on Symbian: ~470 lock pairs per 4-player frame). The resource
++// manager holds the texture while it is cached.
++static Fast::Texture* LookupTextureResource(const char* path) {
++    auto it = sTextureLookup.find(path);
++    if (it != sTextureLookup.end() && !it->second.tex.expired() && it->second.path == path) {
++        return it->second.raw;
++    }
++    auto tex = std::static_pointer_cast<Fast::Texture>(
++        Ship::Context::GetRawInstance()->GetResourceManager()->LoadResourceProcess(path));
++    if (tex != nullptr) {
++        sTextureLookup[path] = TextureLookupEntry{ path, tex, tex.get() };
++    }
++    return tex.get();
++}
++
+ void Interpreter::Flush() {
+     if (mBufVboLen > 0) {
+         mRapi->SetCurrentPrimDepth((float)mRdp->prim_depth / N64_PRIM_DEPTH_MAX);
+@@ -749,6 +835,9 @@ uint32_t Interpreter::AcquirePaletteTexture() {
+ 
+ void Interpreter::TextureCacheClear() {
+     // Freed next frame, once nothing in flight can sample them.
++    sTextureLookup.clear();
++    sRawLookup.clear();
++    sHashLookup.clear();
+     for (const auto& entry : mTextureCache.map) {
+         mTextureCache.deferred_free_texture_ids.push_back(entry.second.texture_id);
+     }
+@@ -2242,7 +2331,7 @@ std::shared_ptr<Fast::Texture> Interpreter::VanillaCiSource(int tile, RasterRegi
+         (loaded.tex_flags & TEX_FLAG_LOAD_AS_IMG) != 0 || TilePaletteIsNamed(tile) || !TileRasterRegion(tile, region)) {
+         return nullptr;
+     }
+-    Fast::Texture* hd = loaded.raw_tex_metadata.resource.get();
++    Fast::Texture* hd = loaded.raw_tex_metadata.resource;
+     auto found = mVanillaTextures.find(hd);
+     if (found == mVanillaTextures.end()) {
+         auto base =
+@@ -2360,7 +2449,7 @@ void Interpreter::ImportTextureRaw(int tile, bool importReplacement) {
+     uint16_t width = metadata->width;
+     uint16_t height = metadata->height;
+     Fast::TextureType type = metadata->type;
+-    std::shared_ptr<Fast::Texture> resource = metadata->resource;
++    Fast::Texture* resource = metadata->resource;
+ 
+     // if texture type is CI4 or CI8 we need to apply tlut to it
+     switch (type) {
+@@ -2382,7 +2471,7 @@ void Interpreter::ImportTextureRaw(int tile, bool importReplacement) {
+     if (!importReplacement) {
+         if (auto variant = ResolvePaletteVariant(metadata, tile)) {
+             image = variant->ImageData;
+-            resource = variant;
++            resource = variant.get();
+         } else if (const uint8_t* mixed = BlendPaletteVariants(metadata, tile)) {
+             image = mixed;
+         } else if (const uint8_t* shifted = TintPaletteVariant(metadata, tile)) {
+@@ -2875,7 +2964,7 @@ void Interpreter::UploadBaseTexture(const uint8_t* rgba32Buf, uint32_t width, ui
+     // building it now if the prefetch did not.
+     const uint32_t threads = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u);
+     Fast::Texture* res =
+-        mRdp->loaded_texture[mRdp->texture_tile[mImportTile].tmem_index].raw_tex_metadata.resource.get();
++        mRdp->loaded_texture[mRdp->texture_tile[mImportTile].tmem_index].raw_tex_metadata.resource;
+     const std::vector<Fast::Texture::MipLevel>* levels = &mMipChainScratch;
+     if (res != nullptr && rgba32Buf == res->ImageData && width == res->Width && height == res->Height) {
+         if (!res->MipsReady.load(std::memory_order_acquire)) {
+@@ -3542,6 +3631,15 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+     struct LoadedVertex* v3 = &mRsp->loaded_vertices[vtx3_idx];
+     struct LoadedVertex* v_arr[3] = { v1, v2, v3 };
+ 
++    // Same command (G_TRI2/G_QUAD) or the command right after the last triangle:
++    // nothing can have changed the draw state, so only the vertices are new.
++    if (!is_rect && mTriCache.valid && mCmdEpoch - mTriCache.epoch <= 1) {
++        mTriCache.epoch = mCmdEpoch;
++        EmitTriangle(v_arr, mTriCache.comb, mTriCache.ccOptions, mTriCache.useAlpha, mTriCache.usedTextures);
++        return;
++    }
++    mTriCache.valid = false;
++
+     const uint32_t cull_both = get_attr(CULL_BOTH);
+     const uint32_t cull_front = get_attr(CULL_FRONT);
+     const uint32_t cull_back = get_attr(CULL_BACK);
+@@ -4213,6 +4311,20 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+     }
+     mTransform.y_scale[0] = y_scale;
+ 
++    if (!is_rect) {
++        mTriCache.valid = true;
++        mTriCache.epoch = mCmdEpoch;
++        mTriCache.comb = comb;
++        mTriCache.ccOptions = cc_options;
++        mTriCache.useAlpha = use_alpha;
++        mTriCache.usedTextures[0] = usedTextures[0];
++        mTriCache.usedTextures[1] = usedTextures[1];
++    }
++    EmitTriangle(v_arr, comb, cc_options, use_alpha, usedTextures);
++}
++
++void Interpreter::EmitTriangle(struct LoadedVertex* const v_arr[3], const ColorCombiner* comb, uint64_t cc_options,
++                               bool use_alpha, const bool usedTextures[2]) {
+     // Map the triangle's matrix-history entries onto the per-draw palette,
+     // flushing if the palette is full (the batch restarts with empty slots).
+     uint8_t mtx_slots[3];
+@@ -5208,8 +5320,7 @@ void Interpreter::Gfxs2dexBgCopy(F3DuObjBg* bg) {
+     RawTexMetadata rawTexMetadata = {};
+ 
+     if ((bool)gfx_check_image_signature((char*)data)) {
+-        std::shared_ptr<Fast::Texture> tex = std::static_pointer_cast<Fast::Texture>(
+-            Ship::Context::GetRawInstance()->GetResourceManager()->LoadResourceProcess((char*)data));
++        Fast::Texture* tex = LookupTextureResource((char*)data);
+         texFlags = tex->Flags;
+         rawTexMetadata.width = tex->Width;
+         rawTexMetadata.height = tex->Height;
+@@ -5245,8 +5356,7 @@ void Interpreter::Gfxs2dexBg1cyc(F3DuObjBg* bg) {
+     RawTexMetadata rawTexMetadata = {};
+ 
+     if ((bool)gfx_check_image_signature((char*)data)) {
+-        std::shared_ptr<Fast::Texture> tex = std::static_pointer_cast<Fast::Texture>(
+-            Ship::Context::GetRawInstance()->GetResourceManager()->LoadResourceProcess((char*)data));
++        Fast::Texture* tex = LookupTextureResource((char*)data);
+         texFlags = tex->Flags;
+         rawTexMetadata.width = tex->Width;
+         rawTexMetadata.height = tex->Height;
+@@ -5394,7 +5504,7 @@ void gfx_copy_framebuffer(int fb_dst_id, int fb_src_id, bool copyOnce, bool* has
+ typedef bool (*GfxOpcodeHandlerFunc)(F3DGfx** gfx);
+ 
+ bool gfx_load_ucode_handler_f3dex2(F3DGfx** cmd) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     gfx->mRsp->fog_mul = 0;
+     gfx->mRsp->fog_offset = 0;
+     return false;
+@@ -5406,7 +5516,7 @@ bool gfx_cull_dl_handler_f3dex2(F3DGfx** cmd) {
+ }
+ 
+ bool gfx_marker_handler_otr(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     (*cmd0)++;
+     F3DGfx* cmd = (*cmd0);
+     gfx->mMarkerOn = true;
+@@ -5414,7 +5524,7 @@ bool gfx_marker_handler_otr(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_invalidate_tex_cache_handler_f3dex2(F3DGfx** cmd) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     const uintptr_t texAddr = (*cmd)->words.w1;
+ 
+     if (texAddr == 0) {
+@@ -5443,7 +5553,7 @@ bool gfx_noop_handler_f3dex2(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_mtx_handler_f3dex2(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+     uintptr_t mtxAddr = cmd->words.w1;
+ 
+@@ -5452,7 +5562,7 @@ bool gfx_mtx_handler_f3dex2(F3DGfx** cmd0) {
+ }
+ // Seems to be the same for all other non F3DEX2 microcodes...
+ bool gfx_mtx_handler_f3d(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+     uintptr_t mtxAddr = cmd->words.w1;
+ 
+@@ -5461,7 +5571,7 @@ bool gfx_mtx_handler_f3d(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_mtx_otr_filepath_handler_custom_f3dex2(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+     const char* fileName = (const char*)cmd->words.w1;
+     const int32_t* mtx = (const int32_t*)Ship::Context::GetRawInstance()->GetResourceManager()->GetResourceRawPointer(
+@@ -5475,7 +5585,7 @@ bool gfx_mtx_otr_filepath_handler_custom_f3dex2(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_mtx_otr_filepath_handler_custom_f3d(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+     const char* fileName = (const char*)cmd->words.w1;
+     const int32_t* mtx = (const int32_t*)Ship::Context::GetRawInstance()->GetResourceManager()->GetResourceRawPointer(
+@@ -5502,10 +5612,10 @@ bool gfx_mtx_otr_handler_custom_f3dex2(F3DGfx** cmd0) {
+ 
+     const uint64_t hash = ((uint64_t)cmd->words.w0 << 32) + cmd->words.w1;
+     const int32_t* mtx =
+-        (const int32_t*)Ship::Context::GetRawInstance()->GetResourceManager()->GetResourceRawPointer(hash);
++        (const int32_t*)LookupResourceRawPointer(hash);
+ 
+     if (mtx != NULL) {
+-        Interpreter* gfx = mInstance.lock().get();
++        Interpreter* gfx = mInstanceRaw;
+         cmd--;
+         gfx->GfxSpMatrix(C0(0, 8) ^ F3DEX2_G_MTX_PUSH, mtx);
+         cmd++;
+@@ -5515,13 +5625,13 @@ bool gfx_mtx_otr_handler_custom_f3dex2(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_mtx_otr_handler_custom_f3d(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     (*cmd0)++;
+     F3DGfx* cmd = *cmd0;
+ 
+     const uint64_t hash = ((uint64_t)cmd->words.w0 << 32) + cmd->words.w1;
+     const int32_t* mtx =
+-        (const int32_t*)Ship::Context::GetRawInstance()->GetResourceManager()->GetResourceRawPointer(hash);
++        (const int32_t*)LookupResourceRawPointer(hash);
+     if (mtx != nullptr) {
+         cmd--;
+         gfx->GfxSpMatrix(C0(16, 8), mtx);
+@@ -5539,7 +5649,7 @@ bool gfx_mtx_otr_handler_custom(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_pop_mtx_handler_f3dex2(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpPopMatrix((uint32_t)(cmd->words.w1 / 64));
+@@ -5548,7 +5658,7 @@ bool gfx_pop_mtx_handler_f3dex2(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_pop_mtx_handler_f3d(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpPopMatrix(1);
+@@ -5557,7 +5667,7 @@ bool gfx_pop_mtx_handler_f3d(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_movemem_handler_f3dex2(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpMovememF3dex2(C0(0, 8), C0(8, 8) * 8, gfx->SegAddr(cmd->words.w1));
+@@ -5566,7 +5676,7 @@ bool gfx_movemem_handler_f3dex2(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_movemem_handler_f3d(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpMovememF3d(C0(16, 8), 0, gfx->SegAddr(cmd->words.w1));
+@@ -5575,7 +5685,7 @@ bool gfx_movemem_handler_f3d(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_movemem_handler_otr(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     const uint8_t index = C1(24, 8);
+@@ -5588,10 +5698,10 @@ bool gfx_movemem_handler_otr(F3DGfx** cmd0) {
+ 
+     if (ucode_handler_index == ucode_f3dex2) {
+         gfx->GfxSpMovememF3dex2(index, offset,
+-                                Ship::Context::GetRawInstance()->GetResourceManager()->GetResourceRawPointer(hash));
++                                LookupResourceRawPointer(hash));
+     } else {
+         auto light =
+-            (Fast::LightEntry*)Ship::Context::GetRawInstance()->GetResourceManager()->GetResourceRawPointer(hash);
++            (Fast::LightEntry*)LookupResourceRawPointer(hash);
+         uintptr_t data = (uintptr_t)&light->Ambient;
+         gfx->GfxSpMovememF3d(index, offset, (void*)(data + (hasOffset == 1 ? 0x8 : 0)));
+     }
+@@ -5624,7 +5734,7 @@ bool gfx_set_uniform_handler_custom(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_push_shader(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+     const char* path = (const char*)gfx->SegAddr(cmd->words.w1);
+ 
+@@ -5911,7 +6021,7 @@ int Interpreter::RunPostPasses() {
+ }
+ 
+ bool gfx_pop_shader(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     if (!gfx->mShaderStack.empty()) {
+@@ -6041,7 +6151,7 @@ void Interpreter::SetShaderSettingValue(size_t shaderId, const std::string& var,
+ }
+ 
+ const char* gfx_get_shader(int16_t id) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+ 
+     auto it = gfx->mShaders.find((size_t)(uint16_t)id);
+     if (it != gfx->mShaders.end()) {
+@@ -6052,7 +6162,7 @@ const char* gfx_get_shader(int16_t id) {
+ }
+ 
+ bool gfx_moveword_handler_f3dex2(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpMovewordF3dex2(C0(16, 8), C0(0, 16), cmd->words.w1);
+@@ -6061,7 +6171,7 @@ bool gfx_moveword_handler_f3dex2(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_moveword_handler_f3d(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpMovewordF3d(C0(0, 8), C0(8, 16), cmd->words.w1);
+@@ -6070,7 +6180,7 @@ bool gfx_moveword_handler_f3d(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_texture_handler_f3dex2(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpTexture(C1(16, 16), C1(0, 16), C0(11, 3), C0(8, 3), C0(1, 7));
+@@ -6080,7 +6190,7 @@ bool gfx_texture_handler_f3dex2(F3DGfx** cmd0) {
+ 
+ // Seems to be the same for all other non F3DEX2 microcodes...
+ bool gfx_texture_handler_f3d(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpTexture(C1(16, 16), C1(0, 16), C0(11, 3), C0(8, 3), C0(0, 8));
+@@ -6090,7 +6200,7 @@ bool gfx_texture_handler_f3d(F3DGfx** cmd0) {
+ 
+ // Almost all versions of the microcode have their own version of this opcode
+ bool gfx_vtx_handler_f3dex2(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpVertex(C0(12, 8), C0(1, 7) - C0(12, 8), (const F3DVtx*)gfx->SegAddr(cmd->words.w1));
+@@ -6099,7 +6209,7 @@ bool gfx_vtx_handler_f3dex2(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_vtx_handler_f3dex(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+     gfx->GfxSpVertex(C0(10, 6), C0(17, 7), (const F3DVtx*)gfx->SegAddr(cmd->words.w1));
+ 
+@@ -6107,7 +6217,7 @@ bool gfx_vtx_handler_f3dex(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_vtx_handler_f3d(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpVertex((C0(0, 16)) / sizeof(F3DVtx), C0(16, 4), (const F3DVtx*)gfx->SegAddr(cmd->words.w1));
+@@ -6116,7 +6226,7 @@ bool gfx_vtx_handler_f3d(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_vtx_hash_handler_custom(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     // Offset added to the start of the vertices
+     const uintptr_t offset = (*cmd0)->words.w1;
+     // This is a two-part display list command, so increment the instruction pointer so we can get the CRC64
+@@ -6132,7 +6242,7 @@ bool gfx_vtx_hash_handler_custom(F3DGfx** cmd0) {
+         gfx->GfxSpVertex(C0(12, 8), C0(1, 7) - C0(12, 8), (F3DVtx*)offset);
+         (*cmd0)++;
+     } else {
+-        F3DVtx* vtx = (F3DVtx*)Ship::Context::GetRawInstance()->GetResourceManager()->GetResourceRawPointer(hash);
++        F3DVtx* vtx = (F3DVtx*)LookupResourceRawPointer(hash);
+ 
+         if (vtx != NULL) {
+             constexpr size_t kN64VtxSize = 16;
+@@ -6152,7 +6262,7 @@ bool gfx_vtx_hash_handler_custom(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_vtx_otr_filepath_handler_custom(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+     char* fileName = (char*)cmd->words.w1;
+     (*cmd0)++;
+@@ -6160,8 +6270,7 @@ bool gfx_vtx_otr_filepath_handler_custom(F3DGfx** cmd0) {
+     size_t vtxCnt = cmd->words.w0;
+     size_t vtxIdxOff = cmd->words.w1 >> 16;
+     size_t vtxDataOff = cmd->words.w1 & 0xFFFF;
+-    F3DVtx* vtx =
+-        (F3DVtx*)Ship::Context::GetRawInstance()->GetResourceManager()->GetResourceRawPointer((const char*)fileName);
++    F3DVtx* vtx = (F3DVtx*)LookupResourceRawPointer((const char*)fileName);
+     vtx += vtxDataOff;
+ 
+     gfx->GfxSpVertex(vtxCnt, vtxIdxOff, vtx);
+@@ -6171,8 +6280,7 @@ bool gfx_vtx_otr_filepath_handler_custom(F3DGfx** cmd0) {
+ bool gfx_dl_otr_filepath_handler_custom(F3DGfx** cmd0) {
+     F3DGfx* cmd = *cmd0;
+     char* fileName = (char*)cmd->words.w1;
+-    F3DGfx* nDL =
+-        (F3DGfx*)Ship::Context::GetRawInstance()->GetResourceManager()->GetResourceRawPointer((const char*)fileName);
++    F3DGfx* nDL = (F3DGfx*)LookupResourceRawPointer((const char*)fileName);
+ 
+     if (C0(16, 1) == 0 && nDL != nullptr) {
+         g_exec_stack.call(*cmd0, nDL);
+@@ -6195,7 +6303,7 @@ bool gfx_dl_otr_filepath_handler_custom(F3DGfx** cmd0) {
+ 
+ // The original F3D microcode doesn't seem to have this opcode. Glide handles it as part of moveword
+ bool gfx_modify_vtx_handler_f3dex2(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+     gfx->GfxSpModifyVertex(C0(1, 15), C0(16, 8), (uint32_t)cmd->words.w1);
+     return false;
+@@ -6203,7 +6311,7 @@ bool gfx_modify_vtx_handler_f3dex2(F3DGfx** cmd0) {
+ 
+ // F3D, F3DEX, and F3DEX2 do the same thing but F3DEX2 has its own opcode number
+ bool gfx_dl_handler_common(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+     F3DGfx* subGFX = (F3DGfx*)gfx->SegAddr(cmd->words.w1);
+ 
+@@ -6235,7 +6343,7 @@ bool gfx_dl_otr_hash_handler_custom(F3DGfx** cmd0) {
+ 
+         uint64_t hash = ((uint64_t)(*cmd0)->words.w0 << 32) + (*cmd0)->words.w1;
+ 
+-        F3DGfx* gfx = (F3DGfx*)Ship::Context::GetRawInstance()->GetResourceManager()->GetResourceRawPointer(hash);
++        F3DGfx* gfx = (F3DGfx*)LookupResourceRawPointer(hash);
+ 
+         if (gfx != 0) {
+             g_exec_stack.call(cmd, gfx);
+@@ -6247,7 +6355,7 @@ bool gfx_dl_otr_hash_handler_custom(F3DGfx** cmd0) {
+             }
+         }
+     } else {
+-        Interpreter* gfx = mInstance.lock().get();
++        Interpreter* gfx = mInstanceRaw;
+         assert(0 && "????");
+         (*cmd0) = (F3DGfx*)gfx->SegAddr((*cmd0)->words.w1);
+         return true;
+@@ -6258,7 +6366,7 @@ bool gfx_dl_index_handler(F3DGfx** cmd0) {
+     // Compute seg addr by converting an index value to a offset value
+     // handling 32 vs 64 bit size differences for Gfx
+     // adding 1 to trigger the segaddr flow
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = (*cmd0);
+     uint8_t segNum = (uint8_t)(cmd->words.w1 >> 24);
+     uint32_t index = (uint32_t)(cmd->words.w1 & 0x00FFFFFF);
+@@ -6287,7 +6395,7 @@ bool gfx_pushcd_handler_custom(F3DGfx** cmd0) {
+ // TODO handle special OTR opcodes later...
+ bool gfx_branch_z_otr_handler_f3dex2(F3DGfx** cmd0) {
+     // Push return address
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = (*cmd0);
+ 
+     uint8_t vbidx = (uint8_t)((*cmd0)->words.w0 & 0x00000FFF);
+@@ -6299,7 +6407,7 @@ bool gfx_branch_z_otr_handler_f3dex2(F3DGfx** cmd0) {
+         (gfx->mRsp->extra_geometry_mode & G_EX_ALWAYS_EXECUTE_BRANCH) != 0) {
+         uint64_t hash = ((uint64_t)(*cmd0)->words.w0 << 32) + (*cmd0)->words.w1;
+ 
+-        F3DGfx* gfx = (F3DGfx*)Ship::Context::GetRawInstance()->GetResourceManager()->GetResourceRawPointer(hash);
++        F3DGfx* gfx = (F3DGfx*)LookupResourceRawPointer(hash);
+ 
+         if (gfx != 0) {
+             (*cmd0) = gfx;
+@@ -6312,7 +6420,7 @@ bool gfx_branch_z_otr_handler_f3dex2(F3DGfx** cmd0) {
+ 
+ // F3D, F3DEX, and F3DEX2 do the same thing but F3DEX2 has its own opcode number
+ bool gfx_end_dl_handler_common(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     gfx->mMarkerOn = false;
+     // Close any material-shader scope opened for the DL that is returning
+     gfx->PopMaterialShaderScopes();
+@@ -6321,7 +6429,7 @@ bool gfx_end_dl_handler_common(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_set_prim_depth_handler_rdp(F3DGfx** cmd) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     uint32_t w1 = (*cmd)->words.w1;
+     gfx->mRdp->prim_depth = (uint16_t)((w1 >> 16) & 0x7FFF); // Mask to 15 bits
+     return false;
+@@ -6329,7 +6437,7 @@ bool gfx_set_prim_depth_handler_rdp(F3DGfx** cmd) {
+ 
+ // Only on F3DEX2
+ bool gfx_geometry_mode_handler_f3dex2(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpGeometryMode(~C0(0, 24), (uint32_t)cmd->words.w1);
+@@ -6338,7 +6446,7 @@ bool gfx_geometry_mode_handler_f3dex2(F3DGfx** cmd0) {
+ 
+ // Only on F3DEX and older
+ bool gfx_set_geometry_mode_handler_f3d(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpGeometryMode(0, (uint32_t)cmd->words.w1);
+@@ -6347,7 +6455,7 @@ bool gfx_set_geometry_mode_handler_f3d(F3DGfx** cmd0) {
+ 
+ // Only on F3DEX and older
+ bool gfx_clear_geometry_mode_handler_f3d(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpGeometryMode((uint32_t)cmd->words.w1, 0);
+@@ -6355,7 +6463,7 @@ bool gfx_clear_geometry_mode_handler_f3d(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_tri1_otr_handler_f3dex2(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+ 
+     F3DGfx* cmd = *cmd0;
+     uint8_t v00 = (uint8_t)(cmd->words.w0 & 0x0000FFFF);
+@@ -6367,7 +6475,7 @@ bool gfx_tri1_otr_handler_f3dex2(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_tri1_handler_f3dex2(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpTri1(C0(16, 8) / 2, C0(8, 8) / 2, C0(0, 8) / 2, false);
+@@ -6376,7 +6484,7 @@ bool gfx_tri1_handler_f3dex2(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_tri1_handler_f3dex(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpTri1(C1(17, 7), C1(9, 7), C1(1, 7), false);
+@@ -6385,7 +6493,7 @@ bool gfx_tri1_handler_f3dex(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_tri1_handler_f3d(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpTri1(C1(16, 8) / 10, C1(8, 8) / 10, C1(0, 8) / 10, false);
+@@ -6395,7 +6503,7 @@ bool gfx_tri1_handler_f3d(F3DGfx** cmd0) {
+ 
+ // F3DEX, and F3DEX2 share a tri2 function, however F3DEX has a different quad function.
+ bool gfx_tri2_handler_f3dex(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpTri1(C0(17, 7), C0(9, 7), C0(1, 7), false);
+@@ -6404,7 +6512,7 @@ bool gfx_tri2_handler_f3dex(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_quad_handler_f3dex2(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpTri1(C0(16, 8) / 2, C0(8, 8) / 2, C0(0, 8) / 2, false);
+@@ -6413,7 +6521,7 @@ bool gfx_quad_handler_f3dex2(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_quad_handler_f3dex(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpTri1(C1(16, 8) / 2, C1(8, 8) / 2, C1(0, 8) / 2, false);
+@@ -6422,7 +6530,7 @@ bool gfx_quad_handler_f3dex(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_othermode_l_handler_f3dex2(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpSetOtherMode(31 - C0(8, 8) - C0(0, 8), C0(0, 8) + 1, cmd->words.w1);
+@@ -6431,7 +6539,7 @@ bool gfx_othermode_l_handler_f3dex2(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_othermode_l_handler_f3d(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpSetOtherMode(C0(8, 8), C0(0, 8), cmd->words.w1);
+@@ -6440,7 +6548,7 @@ bool gfx_othermode_l_handler_f3d(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_othermode_h_handler_f3dex2(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpSetOtherMode(63 - C0(8, 8) - C0(0, 8), C0(0, 8) + 1, (uint64_t)cmd->words.w1 << 32);
+@@ -6450,7 +6558,7 @@ bool gfx_othermode_h_handler_f3dex2(F3DGfx** cmd0) {
+ 
+ // Only on F3DEX and older
+ bool gfx_set_geometry_mode_handler_f3dex(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpGeometryMode(0, (uint32_t)cmd->words.w1);
+@@ -6459,7 +6567,7 @@ bool gfx_set_geometry_mode_handler_f3dex(F3DGfx** cmd0) {
+ 
+ // Only on F3DEX and older
+ bool gfx_clear_geometry_mode_handler_f3dex(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpGeometryMode((uint32_t)cmd->words.w1, 0);
+@@ -6467,7 +6575,7 @@ bool gfx_clear_geometry_mode_handler_f3dex(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_othermode_h_handler_f3d(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxSpSetOtherMode(C0(8, 8) + 32, C0(0, 8), (uint64_t)cmd->words.w1 << 32);
+@@ -6488,6 +6596,11 @@ static bool IsValidResolvedAddress(uintptr_t addr) {
+     // The Emscripten heap starts near address 0, so real pointers routinely live below
+     // 0x0FFFFFFF and the range heuristic would drop valid textures.
+     return true;
++#elif defined(TARGET_E7)
++    // Symbian puts the process heap at 0x00400000+, inside the "segmented"
++    // range above, and has no dladdr: an unresolved segment address is still
++    // odd (SegAddr's tag)
++    return !(addr & 1) && addr >= 0x00400000;
+ #elif defined(_WIN32)
+     // For Windows, check whether the address belongs to a dll.
+     HMODULE module = nullptr;
+@@ -6501,7 +6614,7 @@ static bool IsValidResolvedAddress(uintptr_t addr) {
+ }
+ 
+ bool gfx_set_timg_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+     uintptr_t i = (uintptr_t)gfx->SegAddr(cmd->words.w1);
+ 
+@@ -6530,7 +6643,7 @@ bool gfx_set_timg_handler_rdp(F3DGfx** cmd0) {
+             rawTexMetdata.h_byte_scale = tex->HByteScale;
+             rawTexMetdata.v_pixel_scale = tex->VPixelScale;
+             rawTexMetdata.type = tex->Type;
+-            rawTexMetdata.resource = tex;
++            rawTexMetdata.resource = tex.get();
+         }
+     }
+ 
+@@ -6571,7 +6684,7 @@ bool gfx_set_timg_otr_hash_handler_custom(F3DGfx** cmd0) {
+         rawTexMetadata.h_byte_scale = texture->HByteScale;
+         rawTexMetadata.v_pixel_scale = texture->VPixelScale;
+         rawTexMetadata.type = texture->Type;
+-        rawTexMetadata.resource = texture;
++        rawTexMetadata.resource = texture.get();
+ 
+         char* tex = reinterpret_cast<char*>(texture->ImageData);
+ 
+@@ -6582,7 +6695,7 @@ bool gfx_set_timg_otr_hash_handler_custom(F3DGfx** cmd0) {
+         uint32_t width = C0(0, 12) + 1;
+ 
+         if (tex != NULL) {
+-            Interpreter* gfx = mInstance.lock().get();
++            Interpreter* gfx = mInstanceRaw;
+             gfx->GfxDpSetTextureImage(fmt, size, width, fileName, texFlags, rawTexMetadata, tex);
+         }
+     } else {
+@@ -6602,16 +6715,16 @@ bool gfx_set_timg_otr_filepath_handler_custom(F3DGfx** cmd0) {
+ 
+     // Cached load (see the hash handler above).
+     std::shared_ptr<Fast::Texture> texture =
+-        std::static_pointer_cast<Fast::Texture>(mInstance.lock().get()->AcquireDrawTexture(fileName));
++        std::static_pointer_cast<Fast::Texture>(mInstanceRaw->AcquireDrawTexture(fileName));
+     if (texture != nullptr) {
+-        Interpreter* gfx = mInstance.lock().get();
++        Interpreter* gfx = mInstanceRaw;
+         texFlags = texture->Flags;
+         rawTexMetadata.width = texture->Width;
+         rawTexMetadata.height = texture->Height;
+         rawTexMetadata.h_byte_scale = texture->HByteScale;
+         rawTexMetadata.v_pixel_scale = texture->VPixelScale;
+         rawTexMetadata.type = texture->Type;
+-        rawTexMetadata.resource = texture;
++        rawTexMetadata.resource = texture.get();
+ 
+         uint32_t fmt = C0(21, 3);
+         uint32_t size = C0(19, 2);
+@@ -6747,7 +6860,7 @@ bool gfx_set_strict_decal_handler_custom(F3DGfx** cmd0) {
+ 
+ bool gfx_set_fb_handler_custom(F3DGfx** cmd0) {
+     F3DGfx* cmd = *cmd0;
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     gfx->Flush();
+ 
+     if (cmd->words.w1) {
+@@ -6763,7 +6876,7 @@ bool gfx_set_fb_handler_custom(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_reset_fb_handler_custom(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     gfx->Flush();
+     gfx->mFbActive = false;
+     gfx->mActiveFrameBuffer = gfx->mFrameBuffers.end();
+@@ -6778,7 +6891,7 @@ bool gfx_reset_fb_handler_custom(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_copy_fb_handler_custom(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+     bool* hasCopiedPtr = (bool*)cmd->words.w1;
+ 
+@@ -6788,7 +6901,7 @@ bool gfx_copy_fb_handler_custom(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_read_fb_handler_custom(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     int32_t width, height;
+@@ -6831,7 +6944,7 @@ bool gfx_read_fb_handler_custom(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_register_blended_texture_handler_custom(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     // Flush incase we are replacing a previous blended texture that hasn't been finialized to the GPU
+@@ -6862,7 +6975,7 @@ bool gfx_register_blended_texture_handler_custom(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_set_timg_fb_handler_custom(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->Flush();
+@@ -6873,7 +6986,7 @@ bool gfx_set_timg_fb_handler_custom(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_set_grayscale_handler_custom(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->mRdp->grayscale = cmd->words.w1;
+@@ -6881,7 +6994,7 @@ bool gfx_set_grayscale_handler_custom(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_load_block_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxDpLoadBlock(C1(24, 3), C0(12, 12), C0(0, 12), C1(12, 12), C1(0, 12));
+@@ -6889,7 +7002,7 @@ bool gfx_load_block_handler_rdp(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_load_block_wide_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     uint32_t tile = cmd->words.w0 & 0x7;
+@@ -6907,7 +7020,7 @@ bool gfx_load_block_wide_handler_rdp(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_load_tile_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxDpLoadTile(C1(24, 3), C0(12, 12), C0(0, 12), C1(12, 12), C1(0, 12));
+@@ -6915,7 +7028,7 @@ bool gfx_load_tile_handler_rdp(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_set_tile_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxDpSetTile(C0(21, 3), C0(19, 2), C0(9, 9), C0(0, 9), C1(24, 3), C1(20, 4), C1(18, 2), C1(14, 4), C1(10, 4),
+@@ -6924,7 +7037,7 @@ bool gfx_set_tile_handler_rdp(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_set_tile_size_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxDpSetTileSize(C1(24, 3), C0(12, 12), C0(0, 12), C1(12, 12), C1(0, 12));
+@@ -6933,7 +7046,7 @@ bool gfx_set_tile_size_handler_rdp(F3DGfx** cmd0) {
+ 
+ bool gfx_set_tile_size_interp_handler_rdp(F3DGfx** cmd0) {
+     F3DGfx* cmd = *cmd0;
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+ 
+     if (gfx->mInterpolationIndex == gfx->mInterpolationIndexTarget) {
+         int tile = C1(24, 3);
+@@ -6954,7 +7067,7 @@ bool gfx_set_tile_size_interp_handler_rdp(F3DGfx** cmd0) {
+ 
+ bool gfx_set_tile_size_lerp_handler_rdp(F3DGfx** cmd0) {
+     F3DGfx* cmd = *cmd0;
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+ 
+     int tile = C1(24, 3);
+     float coords[8];
+@@ -6977,7 +7090,7 @@ bool gfx_set_tile_size_lerp_handler_rdp(F3DGfx** cmd0) {
+ 
+ bool gfx_set_interpolation_index_target(F3DGfx** cmd0) {
+     F3DGfx* cmd = *cmd0;
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+ 
+     gfx->mInterpolationIndexTarget = cmd->words.w1;
+     return false;
+@@ -7027,7 +7140,7 @@ bool gfx_set_tile_scroll_interp_handler_rdp(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_load_tlut_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxDpLoadTlut(C1(24, 3), C1(14, 10));
+@@ -7035,7 +7148,7 @@ bool gfx_load_tlut_handler_rdp(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_set_env_color_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxDpSetEnvColor(C1(24, 8), C1(16, 8), C1(8, 8), C1(0, 8));
+@@ -7043,7 +7156,7 @@ bool gfx_set_env_color_handler_rdp(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_set_prim_color_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxDpSetPrimColor(C0(8, 8), C0(0, 8), C1(24, 8), C1(16, 8), C1(8, 8), C1(0, 8));
+@@ -7051,7 +7164,7 @@ bool gfx_set_prim_color_handler_rdp(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_set_fog_color_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxDpSetFogColor(C1(24, 8), C1(16, 8), C1(8, 8), C1(0, 8));
+@@ -7064,7 +7177,7 @@ bool gfx_set_fog_color_handler_rdp(F3DGfx** cmd0) {
+ // applied during texture sampling.
+ // G_SETKEYR: w1 = [wR:12 | cR:8 | sR:8]
+ bool gfx_set_key_r_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     if (gfx->mBufVboNumTris > 0 && (gfx->mRdp->key_center.r != C1(8, 8) || gfx->mRdp->key_scale.r != C1(0, 8))) {
+@@ -7077,7 +7190,7 @@ bool gfx_set_key_r_handler_rdp(F3DGfx** cmd0) {
+ 
+ // G_SETKEYGB: w0 = [op:8 | wG:12 | _:4 | wB:12], w1 = [cG:8 | sG:8 | cB:8 | sB:8]
+ bool gfx_set_key_gb_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     if (gfx->mBufVboNumTris > 0 && (gfx->mRdp->key_center.g != C1(24, 8) || gfx->mRdp->key_scale.g != C1(16, 8) ||
+@@ -7094,7 +7207,7 @@ bool gfx_set_key_gb_handler_rdp(F3DGfx** cmd0) {
+ // G_SETCONVERT: w0 = [op:8 | k0:9 | k1:9 | k2_hi:4], w1 = [k2_lo:5 | k3:9 | k4:9 | k5:9]
+ // K0..K5 are signed 9-bit values; sign-extend after decoding.
+ bool gfx_set_convert_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     // K4/K5 feed the combiner uniforms; conservatively flush before changing them
+@@ -7112,7 +7225,7 @@ bool gfx_set_convert_handler_rdp(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_set_blend_color_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxDpSetBlendColor(C1(24, 8), C1(16, 8), C1(8, 8), C1(0, 8));
+@@ -7120,7 +7233,7 @@ bool gfx_set_blend_color_handler_rdp(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_set_fill_color_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxDpSetFillColor((uint32_t)cmd->words.w1);
+@@ -7128,7 +7241,7 @@ bool gfx_set_fill_color_handler_rdp(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_set_intensity_handler_custom(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxDpSetGrayscaleColor(C1(24, 8), C1(16, 8), C1(8, 8), C1(0, 8));
+@@ -7136,7 +7249,7 @@ bool gfx_set_intensity_handler_custom(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_set_combine_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+ 
+     gfx->GfxDpSetCombineMode(
+@@ -7146,7 +7259,7 @@ bool gfx_set_combine_handler_rdp(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_tex_rect_and_flip_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+     int8_t opcode = (int8_t)(cmd->words.w0 >> 24);
+     int32_t lrx, lry, tile, ulx, uly;
+@@ -7172,7 +7285,7 @@ bool gfx_tex_rect_and_flip_handler_rdp(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_tex_rect_wide_handler_custom(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+     int8_t opcode = (int8_t)(cmd->words.w0 >> 24);
+     int32_t lrx, lry, tile, ulx, uly;
+@@ -7196,7 +7309,7 @@ bool gfx_tex_rect_wide_handler_custom(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_image_rect_handler_custom(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *cmd0;
+     int16_t tile, iw, ih;
+     int16_t x0, y0, s0, t0;
+@@ -7220,7 +7333,7 @@ bool gfx_image_rect_handler_custom(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_fill_rect_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *(cmd0);
+ 
+     gfx->GfxDpFillRectangle(C1(12, 12), C1(0, 12), C0(12, 12), C0(0, 12));
+@@ -7228,7 +7341,7 @@ bool gfx_fill_rect_handler_rdp(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_fill_wide_rect_handler_custom(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *(cmd0);
+     int32_t lrx, lry, ulx, uly;
+ 
+@@ -7243,7 +7356,7 @@ bool gfx_fill_wide_rect_handler_custom(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_SetScissor_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *(cmd0);
+ 
+     gfx->GfxDpSetScissor(C1(24, 2), C0(12, 12), C0(0, 12), C1(12, 12), C1(0, 12));
+@@ -7251,7 +7364,7 @@ bool gfx_SetScissor_handler_rdp(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_set_z_img_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *(cmd0);
+ 
+     gfx->GfxDpSetZImage(gfx->SegAddr(cmd->words.w1));
+@@ -7259,7 +7372,7 @@ bool gfx_set_z_img_handler_rdp(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_set_c_img_handler_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *(cmd0);
+ 
+     gfx->GfxDpSetColorImage(C0(21, 3), C0(19, 2), C0(0, 11), gfx->SegAddr(cmd->words.w1));
+@@ -7267,7 +7380,7 @@ bool gfx_set_c_img_handler_rdp(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_rdp_set_other_mode_rdp(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *(cmd0);
+ 
+     gfx->GfxDpSetOtherMode(C0(0, 24), (uint32_t)cmd->words.w1);
+@@ -7275,7 +7388,7 @@ bool gfx_rdp_set_other_mode_rdp(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_bg_copy_handler_s2dex(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *(cmd0);
+ 
+     if (!gfx->mMarkerOn) {
+@@ -7285,7 +7398,7 @@ bool gfx_bg_copy_handler_s2dex(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_bg_1cyc_handler_s2dex(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *(cmd0);
+ 
+     gfx->Gfxs2dexBg1cyc((F3DuObjBg*)cmd->words.w1);
+@@ -7293,7 +7406,7 @@ bool gfx_bg_1cyc_handler_s2dex(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_obj_rectangle_handler_s2dex(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *(cmd0);
+ 
+     if (!gfx->mMarkerOn) {
+@@ -7303,7 +7416,7 @@ bool gfx_obj_rectangle_handler_s2dex(F3DGfx** cmd0) {
+ }
+ 
+ bool gfx_extra_geometry_mode_handler_custom(F3DGfx** cmd0) {
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     F3DGfx* cmd = *(cmd0);
+ 
+     gfx->GfxSpExtraGeometryMode(~C0(0, 24), (uint32_t)cmd->words.w1);
+@@ -7542,7 +7655,7 @@ const char* GfxGetOpcodeName(int8_t opcode) {
+ static void gfx_set_ucode_handler(UcodeHandlers ucode) {
+     // Loaded ucode must be in range of the supported ucode_handlers
+     assert(ucode < ucode_max);
+-    Interpreter* gfx = mInstance.lock().get();
++    Interpreter* gfx = mInstanceRaw;
+     ucode_handler_index = ucode;
+ 
+     // Reset some RSP state values upon ucode load to deal with hardware quirks discovered by emulators
+@@ -7561,6 +7674,7 @@ static void gfx_set_ucode_handler(UcodeHandlers ucode) {
+ }
+ 
+ static void gfx_step() {
++    mInstanceRaw->mCmdEpoch++;
+     auto& cmd = g_exec_stack.currCmd();
+     auto cmd0 = cmd;
+     int8_t opcode = (int8_t)(cmd->words.w0 >> 24);
+@@ -7682,7 +7796,12 @@ void Interpreter::Init(class GfxWindowBackend* wapi, class GfxRenderingAPI* rapi
+ 
+     if (mTexUploadBuffer == nullptr) {
+         // We cap texture max to 8k, because why would you need more?
++#ifdef TARGET_E7
++        // N64 textures are tiny; 1024^2*4 = 4 MB instead of up to 64 MB of heap
++        int max_tex_size = std::min(1024, mRapi->GetMaxTextureSize());
++#else
+         int max_tex_size = std::min(8192, mRapi->GetMaxTextureSize());
++#endif
+         mTexUploadBuffer = (uint8_t*)malloc(max_tex_size * max_tex_size * 4);
+     }
+ 
+@@ -7878,6 +7997,7 @@ void Interpreter::RunGuiOnly() {
+ void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_replacements,
+                       const std::unordered_map<Gfx*, Gfx*>& dl_replacements) {
+     SpReset();
++    mTriCache.valid = false;
+ 
+     // Cache the RGB-dither toggle once per frame; the per-draw uniform block reads
+     // mRgbDitherEnabled (hot path, so no CVar lookup there).
+@@ -8164,10 +8284,7 @@ void Interpreter::RegisterBlendedTexture(const char* name, uint8_t* mask, uint8_
+     }
+ 
+     if (gfx_check_image_signature(reinterpret_cast<char*>(replacement))) {
+-        Fast::Texture* tex = std::static_pointer_cast<Fast::Texture>(
+-                                 Ship::Context::GetRawInstance()->GetResourceManager()->LoadResourceProcess(
+-                                     reinterpret_cast<char*>(replacement)))
+-                                 .get();
++        Fast::Texture* tex = LookupTextureResource(reinterpret_cast<char*>(replacement));
+ 
+         replacement = tex->ImageData;
+     }
+diff --git a/src/fast/shaders/opengl/default.shader.glsl b/src/fast/shaders/opengl/default.shader.glsl
+index fba5d7d..8c70de1 100644
+--- a/src/fast/shaders/opengl/default.shader.glsl
++++ b/src/fast/shaders/opengl/default.shader.glsl
+@@ -54,7 +54,9 @@
+ 
+     // Game-bindable custom uniform registers; [0]-[1] are engine built-ins
+     // (frame/time/delta, resolution). See CustomUniforms in gfx_rendering_api.h.
+-    @if(opengles)
++    @if(gles2)
++    // (no uCustom on GLES2, see fast3d_vs.glsli)
++    @elseif(opengles)
+     // GLSL ES 3.00 requires a uniform shared between stages to declare the same
+     // precision in both. The fragment stage is compiled with `precision mediump
+     // float`, while the vertex stage keeps the ES default of highp, so this has
+@@ -84,6 +86,13 @@
+ 
+     @include("shaders/opengl/include/palette.glsli")
+ 
++    @if(gles2)
++    // GLES2: no integer bit operations or array constructors in GLSL ES 1.00,
++    // and the E7's GPU has no fill rate to spare: the RGB dither is off
++    vec3 applyRdpDither(vec3 color, float modeF, vec2 fragCoord, float noiseScaleV, int frameCountV) {
++        return color;
++    }
++    @else
+     // N64 RDP ordered-dither matrices (values 0..7); see applyRdpDither.
+     const int kDitherMagic[16] = int[16](0, 6, 1, 7, 4, 2, 5, 3, 3, 5, 2, 4, 7, 1, 6, 0);
+     const int kDitherBayer[16] = int[16](0, 4, 1, 5, 6, 2, 7, 3, 1, 5, 0, 4, 7, 3, 6, 2);
+@@ -120,6 +129,7 @@
+         vec3 q = min(floor(clamp(color * 255.0 + d, 0.0, 255.0) / 8.0), 31.0);
+         return (q * 8.0 + floor(q / 4.0)) / 255.0;
+     }
++    @end
+ 
+     #define TEX_SIZE(tex) vec2(texture_width[tex], texture_height[tex])
+ 
+@@ -147,7 +157,12 @@
+                 @end
+ 
+                 @if(i == 0)
+-                    @if(o_uses_lod)
++                    @if(o_uses_lod && !lod_derivs)
++                        // GLSL ES 1.00 without GL_OES_standard_derivatives: no
++                        // per-pixel LOD; always the base tile
++                        float lodTile0 = 0.0;
++                        float lodTile1 = 0.0;
++                    @elseif(o_uses_lod)
+                         // N64 texture LOD (RDP-accurate): max absolute UV derivative,
+                         // linear fraction between tiles, sharpen/detail handling
+                         vec2 lodScaled = vTexCoordAdj0 * uTexClamp[0].zw;
+@@ -188,7 +203,7 @@
+                 @end
+ 
+                 @if(i == 0)
+-                    @if(o_mip_lod)
++                    @if(o_mip_lod && !gles2)
+                         vec4 texVal0 = textureLod(uTex0, vTexCoordAdj0, lodTile0);
+                     @elseif(o_palette[0])
+                         vec4 texVal0 = paletteSample(uTex0, vTexCoordAdj0, texSize0, uPaletteParams[0]);
+@@ -224,8 +239,13 @@
+         @end
+ 
+         @if(o_mip_lod)
+-            // TEXEL1 reads the next mip level of texture 0
+-            vec4 texVal1 = textureLod(uTex0, vTexCoordAdj0, lodTile1);
++            @if(gles2)
++                // no textureLod in ES 2.0 fragment shaders (and no mip chains)
++                vec4 texVal1 = texVal0;
++            @else
++                // TEXEL1 reads the next mip level of texture 0
++                vec4 texVal1 = textureLod(uTex0, vTexCoordAdj0, lodTile1);
++            @end
+         @end
+ 
+         @if(o_two_tile_lod)
+diff --git a/src/fast/shaders/opengl/include/fast3d_vs.glsli b/src/fast/shaders/opengl/include/fast3d_vs.glsli
+index f2354c4..72080a9 100644
+--- a/src/fast/shaders/opengl/include/fast3d_vs.glsli
++++ b/src/fast/shaders/opengl/include/fast3d_vs.glsli
+@@ -9,7 +9,10 @@
+ 
+     // Game-bindable custom uniform registers; [0]-[1] are engine built-ins
+     // (frame/time/delta, resolution). See CustomUniforms in gfx_rendering_api.h.
+-    @if(opengles)
++    @if(gles2)
++    // GLES2 (GLSL ES 1.00): uCustom is left out of the default shader; it would
++    // only use up the small uniform budget (custom shaders declare their own)
++    @elseif(opengles)
+     // GLSL ES 3.00 requires a uniform shared between stages to declare the same
+     // precision in both. The fragment stage is compiled with `precision mediump
+     // float`, while the vertex stage keeps the ES default of highp, so this has
+@@ -57,7 +60,12 @@
+     @if(o_lighting)
+         uniform vec4 uAmbient;
+         uniform int uNumLights;
++        @if(gles2)
++        // GLES2: loops need a constant bound; the RSP has at most 7 lights
++        uniform vec4 uLights[21];
++        @else
+         uniform vec4 uLights[96];
++        @end
+         @if(o_point_lighting)
+             uniform vec4 uMvRows[3];
+             uniform vec4 uMvCols[3];
+@@ -136,7 +144,14 @@
+             @if(o_lighting)
+                 // N64 RSP lighting: aShade carries the raw signed vertex normal
+                 vec3 litColor = uAmbient.rgb;
++                @if(gles2)
++                for (int i = 0; i < 7; i++) {
++                    if (i >= uNumLights) {
++                        break;
++                    }
++                @else
+                 for (int i = 0; i < uNumLights; i++) {
++                @end
+                     float intensity = 0.0;
+                     @if(o_point_lighting)
+                     if (uLights[i * 3].w > 0.5) {
+diff --git a/src/fast/shaders/opengl/include/filter.glsli b/src/fast/shaders/opengl/include/filter.glsli
+index 23414cd..c10edc4 100644
+--- a/src/fast/shaders/opengl/include/filter.glsli
++++ b/src/fast/shaders/opengl/include/filter.glsli
+@@ -8,7 +8,7 @@
+         bvec3 cutoff = lessThan(linearRGB.rgb, vec3(0.0031308));
+         vec3 higher = vec3(1.055)*pow(linearRGB.rgb, vec3(1.0/2.4)) - vec3(0.055);
+         vec3 lower = linearRGB.rgb * vec3(12.92);
+-        return vec4(mix(higher, lower, cutoff), linearRGB.a);
++        return vec4(mix(higher, lower, vec3(cutoff)), linearRGB.a);
+     }
+ 
+     vec4 filter3point(in sampler2D tex, in vec2 texCoord, in vec2 texSize) {
+@@ -22,7 +22,13 @@
+ 
+     vec4 hookTexture2D(in int id, sampler2D tex, in vec2 uv, in vec2 texSize) {
+     @if(o_three_point_filtering)
++        @if(gles2)
++        // GLSL ES 1.00 fragment shaders may index uniform arrays only with constants
++        int filt = id == 0 ? texture_filtering[0] : texture_filtering[1];
++        if(filt == @{FILTER_THREE_POINT}) {
++        @else
+         if(texture_filtering[id] == @{FILTER_THREE_POINT}) {
++        @end
+             return filter3point(tex, uv, texSize);
+         }
+     @end
+diff --git a/src/fast/shaders/opengl/include/noise.glsli b/src/fast/shaders/opengl/include/noise.glsli
+index ad8b01a..04afd26 100644
+--- a/src/fast/shaders/opengl/include/noise.glsli
++++ b/src/fast/shaders/opengl/include/noise.glsli
+@@ -1,4 +1,11 @@
+ @prism(type='fragment', name='Fast3D Noise', version='1.0.0', description='Hash-based random() used for N64 noise; expects frame_count/noise_scale uniforms', author='Fast3D')
++    @if(gles2)
++    // GLSL ES 1.00 has no unsigned integers or bit operations: the classic sin hash
++    float random(in vec3 value) {
++        float r = dot(sin(value), vec3(12.9898, 78.233, 37.719));
++        return fract(sin(r) * 143758.5453);
++    }
++    @else
+     float random(in highp vec3 value) {
+         highp uvec3 p = uvec3(ivec3(value));
+         highp uint h = p.x * 1597334677u ^ p.y * 3812015801u ^ p.z * 2654435761u;
+@@ -7,3 +14,4 @@
+         h ^= h >> 16u;
+         return float(h >> 22u) / 1024.0;
+     }
++    @end
+diff --git a/src/libultraship/bridge/consolevariablebridge.cpp b/src/libultraship/bridge/consolevariablebridge.cpp
+index 1424bc2..e4f0f1c 100644
+--- a/src/libultraship/bridge/consolevariablebridge.cpp
++++ b/src/libultraship/bridge/consolevariablebridge.cpp
+@@ -7,23 +7,23 @@ std::shared_ptr<Ship::CVar> CVarGet(const char* name) {
+ 
+ extern "C" {
+ int32_t CVarGetInteger(const char* name, int32_t defaultValue) {
+-    return Ship::Context::GetRawInstance()->GetConsoleVariables()->GetInteger(name, defaultValue);
++    return Ship::Context::GetRawInstance()->GetConsoleVariablesRaw()->GetInteger(name, defaultValue);
+ }
+ 
+ float CVarGetFloat(const char* name, float defaultValue) {
+-    return Ship::Context::GetRawInstance()->GetConsoleVariables()->GetFloat(name, defaultValue);
++    return Ship::Context::GetRawInstance()->GetConsoleVariablesRaw()->GetFloat(name, defaultValue);
+ }
+ 
+ const char* CVarGetString(const char* name, const char* defaultValue) {
+-    return Ship::Context::GetRawInstance()->GetConsoleVariables()->GetString(name, defaultValue);
++    return Ship::Context::GetRawInstance()->GetConsoleVariablesRaw()->GetString(name, defaultValue);
+ }
+ 
+ Color_RGBA8 CVarGetColor(const char* name, Color_RGBA8 defaultValue) {
+-    return Ship::Context::GetRawInstance()->GetConsoleVariables()->GetColor(name, defaultValue);
++    return Ship::Context::GetRawInstance()->GetConsoleVariablesRaw()->GetColor(name, defaultValue);
+ }
+ 
+ Color_RGB8 CVarGetColor24(const char* name, Color_RGB8 defaultValue) {
+-    return Ship::Context::GetRawInstance()->GetConsoleVariables()->GetColor24(name, defaultValue);
++    return Ship::Context::GetRawInstance()->GetConsoleVariablesRaw()->GetColor24(name, defaultValue);
+ }
+ 
+ void CVarSetInteger(const char* name, int32_t value) {
+diff --git a/src/ship/audio/Audio.cpp b/src/ship/audio/Audio.cpp
+index 2092763..25e51e8 100644
+--- a/src/ship/audio/Audio.cpp
++++ b/src/ship/audio/Audio.cpp
+@@ -10,6 +10,11 @@
+ 
+ namespace Ship {
+ 
++#ifdef TARGET_E7
++// Nokia E7: sound goes out through the Qt frontend (implemented by the port)
++std::shared_ptr<AudioPlayer> E7CreateAudioPlayer(AudioSettings settings);
++#endif
++
+ Audio::~Audio() {
+     SPDLOG_TRACE("destruct audio");
+ }
+@@ -27,7 +32,11 @@ void Audio::InitAudioPlayer() {
+             break;
+ #endif
+         case AudioBackend::SDL:
++#ifdef TARGET_E7
++            mAudioPlayer = E7CreateAudioPlayer(this->mAudioSettings);
++#else
+             mAudioPlayer = std::make_shared<SDLAudioPlayer>(this->mAudioSettings);
++#endif
+             break;
+         default:
+             mAudioPlayer = std::make_shared<NullAudioPlayer>(this->mAudioSettings);
+diff --git a/src/ship/config/Config.cpp b/src/ship/config/Config.cpp
+index 03f17a1..7d7dc57 100644
+--- a/src/ship/config/Config.cpp
++++ b/src/ship/config/Config.cpp
+@@ -1,5 +1,6 @@
+ #include "ship/config/Config.h"
+ 
++#include <cstdio>
+ #include <fstream>
+ #include <string>
+ #include <filesystem>
+@@ -213,6 +214,18 @@ void Config::Reload() {
+ 
+ void Config::Save() {
+     mNestedJson = mFlattenedJson.unflatten();
++#ifdef TARGET_E7
++    // libsymcxx's std::ofstream doesn't write on the phone; stdio does.
++    const std::string text = mNestedJson.dump(4);
++    FILE* file = fopen(mPath.c_str(), "wb");
++    if (file == nullptr || fwrite(text.data(), 1, text.size(), file) != text.size()) {
++        SPDLOG_ERROR("Could not write config \"{}\"", mPath);
++    }
++    if (file != nullptr) {
++        fclose(file);
++    }
++    return;
++#endif
+     const fs::path configPath(mPath);
+     const fs::path tempPath = configPath.parent_path() / (configPath.filename().string() + ".tmp");
+     std::error_code ec;
+diff --git a/src/ship/config/ConsoleVariable.cpp b/src/ship/config/ConsoleVariable.cpp
+index e93bca9..3605333 100644
+--- a/src/ship/config/ConsoleVariable.cpp
++++ b/src/ship/config/ConsoleVariable.cpp
+@@ -25,8 +25,13 @@ std::shared_ptr<CVar> ConsoleVariable::Get(const char* name) {
+     return it != mVariables.end() ? it->second : nullptr;
+ }
+ 
++CVar* ConsoleVariable::GetRaw(const char* name) {
++    auto it = mVariables.find(name);
++    return it != mVariables.end() ? it->second.get() : nullptr;
++}
++
+ int32_t ConsoleVariable::GetInteger(const char* name, int32_t defaultValue) {
+-    auto variable = Get(name);
++    CVar* variable = GetRaw(name);
+ 
+     if (variable != nullptr && variable->Type == ConsoleVariableType::Integer) {
+         return variable->Integer;
+@@ -36,7 +41,7 @@ int32_t ConsoleVariable::GetInteger(const char* name, int32_t defaultValue) {
+ }
+ 
+ float ConsoleVariable::GetFloat(const char* name, float defaultValue) {
+-    auto variable = Get(name);
++    CVar* variable = GetRaw(name);
+ 
+     if (variable != nullptr && variable->Type == ConsoleVariableType::Float) {
+         return variable->Float;
+@@ -46,7 +51,7 @@ float ConsoleVariable::GetFloat(const char* name, float defaultValue) {
+ }
+ 
+ const char* ConsoleVariable::GetString(const char* name, const char* defaultValue) {
+-    auto variable = Get(name);
++    CVar* variable = GetRaw(name);
+ 
+     if (variable != nullptr && variable->Type == ConsoleVariableType::String) {
+         return variable->String;
+@@ -56,7 +61,7 @@ const char* ConsoleVariable::GetString(const char* name, const char* defaultValu
+ }
+ 
+ Color_RGBA8 ConsoleVariable::GetColor(const char* name, Color_RGBA8 defaultValue) {
+-    auto variable = Get(name);
++    CVar* variable = GetRaw(name);
+ 
+     if (variable != nullptr && variable->Type == ConsoleVariableType::Color) {
+         return variable->Color;
+@@ -73,7 +78,7 @@ Color_RGBA8 ConsoleVariable::GetColor(const char* name, Color_RGBA8 defaultValue
+ }
+ 
+ Color_RGB8 ConsoleVariable::GetColor24(const char* name, Color_RGB8 defaultValue) {
+-    auto variable = Get(name);
++    CVar* variable = GetRaw(name);
+ 
+     if (variable != nullptr && variable->Type == ConsoleVariableType::Color24) {
+         return variable->Color24;
+diff --git a/src/ship/controller/controldevice/controller/ControllerRumble.cpp b/src/ship/controller/controldevice/controller/ControllerRumble.cpp
+index 100f055..7671c71 100644
+--- a/src/ship/controller/controldevice/controller/ControllerRumble.cpp
++++ b/src/ship/controller/controldevice/controller/ControllerRumble.cpp
+@@ -7,6 +7,10 @@
+ 
+ #include "ship/controller/controldevice/controller/mapping/factories/RumbleMappingFactory.h"
+ 
++#ifdef TARGET_E7
++extern "C" void e7vibra_motor(int on); // common/e7vibra (the phone's motor)
++#endif
++
+ namespace Ship {
+ ControllerRumble::ControllerRumble(uint8_t portIndex) : mPortIndex(portIndex) {
+ }
+@@ -15,12 +19,18 @@ ControllerRumble::~ControllerRumble() {
+ }
+ 
+ void ControllerRumble::StartRumble() {
++#ifdef TARGET_E7
++    if (mPortIndex == 0) e7vibra_motor(1);
++#endif
+     for (auto [id, mapping] : mRumbleMappings) {
+         mapping->StartRumble();
+     }
+ }
+ 
+ void ControllerRumble::StopRumble() {
++#ifdef TARGET_E7
++    if (mPortIndex == 0) e7vibra_motor(0);
++#endif
+     for (auto [id, mapping] : mRumbleMappings) {
+         mapping->StopRumble();
+     }
+diff --git a/src/ship/resource/ResourceManager.cpp b/src/ship/resource/ResourceManager.cpp
+index e37d3ea..2c8dc92 100644
+--- a/src/ship/resource/ResourceManager.cpp
++++ b/src/ship/resource/ResourceManager.cpp
+@@ -1,3 +1,5 @@
++#include <mutex>
++#include <unordered_map>
+ #include "ship/resource/ResourceManager.h"
+ #include <spdlog/spdlog.h>
+ #include "ship/resource/File.h"
+@@ -252,7 +254,13 @@ std::shared_ptr<IResource> ResourceManager::LoadResource(const ResourceIdentifie
+     }
+ 
+     const auto waitStart = std::chrono::steady_clock::now();
++#ifdef TARGET_E7
++    // single core: load on the caller's thread (LoadResourceProcess checks the
++    // cache) instead of a round trip through the pool's worker
++    auto resource = LoadResourceProcess(identifier, loadExact, initData);
++#else
+     auto resource = LoadResourceAsync(identifier, loadExact, BS::pr::highest, initData).get();
++#endif
+     mStatBlockingCalls.fetch_add(1, std::memory_order_relaxed);
+     mStatBlockingNs.fetch_add(
+         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - waitStart).count(),
+@@ -558,9 +566,38 @@ void* ResourceManager::GetResourceRawPointer(std::shared_ptr<IResource> resource
+ }
+ 
+ void* ResourceManager::GetResourceRawPointer(const char* name) {
++#ifdef TARGET_E7
++    // The game asks for the same "__OTR__path" strings every frame; a lookup builds a
++    // ResourceIdentifier and hashes the long path several times, ~10% of a race frame
++    // on the Nokia E7's ARM11. Remember the resource per string address: the string is
++    // kept to compare (addresses get reused), the resource held weakly so unloading
++    // it still frees it.
++    struct Entry {
++        std::string path;
++        std::weak_ptr<IResource> res;
++        void* raw;
++    };
++    static std::unordered_map<const char*, Entry> cache;
++    static std::mutex cacheMutex;
++    {
++        std::lock_guard<std::mutex> lock(cacheMutex);
++        auto it = cache.find(name);
++        if (it != cache.end() && it->second.path == name && !it->second.res.expired()) {
++            return it->second.raw;
++        }
++    }
++    auto resource = LoadResource(name);
++    void* raw = GetResourceRawPointer(resource);
++    if (raw != nullptr) {
++        std::lock_guard<std::mutex> lock(cacheMutex);
++        cache[name] = Entry{ name, resource, raw };
++    }
++    return raw;
++#else
+     auto resource = LoadResource(name);
+ 
+     return GetResourceRawPointer(resource);
++#endif
+ }
+ 
+ void* ResourceManager::GetResourceRawPointer(uint64_t crc) {

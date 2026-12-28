@@ -1,0 +1,8 @@
+title = "Stops"
+needs = "a timetable file made with sources/s60-maps/tools/transit"
+
+[[tree]]
+dest = "third_party/mbedtls"
+
+[[tree]]
+dest = "sources/s60-maps"

@@ -1,0 +1,34 @@
+# Cross-compiles mbedTLS 3.6 (TLS 1.2/1.3) into build-symbian/libmbedtls.a for
+# the radio's HTTPS streams. The sources are Moonlight's copy
+# (apps/moonlight/third_party). Invoked from the workspace: `make radio-lib`
+# (and by `make sis APP=radio`).
+SYMBIAN_EPOC32 ?= /opt/symbian/sdk/epoc32
+SYMBIAN_GCC    ?= /opt/symbian/gcc
+OUT            ?= build-symbian
+CROSS := $(SYMBIAN_GCC)/bin/arm-none-symbianelf-
+CC := $(CROSS)gcc
+AR := $(CROSS)ar
+MBED := ../moonlight/third_party/mbedtls
+
+CFLAGS := -std=gnu11 -O2 -nostdinc -fno-strict-aliasing -fcommon \
+  -march=armv6k -mfpu=vfp -mfloat-abi=softfp -marm -mthumb-interwork -fsigned-char \
+  -include /opt/symbian/qt/mkspecs/common/symbian/symbianincludes.h \
+  --include=$(SYMBIAN_EPOC32)/include/gcce/gcce.h \
+  -D__SYMBIAN32__ -D__GCCE__ -D__EPOC32__ -D__MARM__ -D__EABI__ \
+  -D__MARM_ARMV5__ -D__MARM_INTERWORK__ -D__EXE__ \
+  -I$(SYMBIAN_EPOC32)/include/stdapis -I$(SYMBIAN_EPOC32)/include -I$(SYMBIAN_EPOC32)/include/variant \
+  -I$(SYMBIAN_GCC)/lib/gcc/arm-none-symbianelf/14.2.0/include \
+  -I$(MBED)/include -I$(CURDIR)/tls -DMBEDTLS_USER_CONFIG_FILE='"mbedtls_radio_config.h"'
+
+MBED_SRC := $(wildcard $(MBED)/library/*.c)
+MBED_OBJ := $(patsubst $(MBED)/%.c,$(OUT)/mbedtls/%.o,$(MBED_SRC))
+
+$(OUT)/libmbedtls.a: $(MBED_OBJ)
+	rm -f $@ && $(AR) rcs $@ $^
+
+$(OUT)/mbedtls/%.o: $(MBED)/%.c tls/mbedtls_radio_config.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+clean:
+	rm -rf $(OUT)

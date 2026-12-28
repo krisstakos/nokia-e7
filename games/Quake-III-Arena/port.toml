@@ -1,0 +1,8 @@
+title = "Quake III Arena"
+needs = "baseq3/pak0.pk3 from your own copy"
+
+[[tree]]
+dest = "sources/Quake-III-Arena"
+changes = "upstream.patch"
+license = "GPL-2.0-or-later"
+files = "files"

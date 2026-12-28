@@ -1,0 +1,9 @@
+title = "Crash Bandicoot"
+needs = "the level streams from your own disc (see sources/c1/streams/README.md)"
+
+[[tree]]
+dest = "sources/c1"
+changes = "upstream.delta"
+license = "only our own lines are stored; the original has no licence (see LICENSING.md)"
+files = "files"
+exclude = ["streams"]

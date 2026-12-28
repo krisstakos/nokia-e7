@@ -1,0 +1,61 @@
+# SMB Vanilla for the Nokia E7: smbcore (SMB1 + SMB2J), the software rasterizer,
+# Nes_Snd_Emu and the e7 glue cross-compiled into libsmb.a.
+# Run inside nokia-cxx from the nokia-e7 root: `make smb-lib`.
+# The Qt frontend (games/smb/smb.pro + qt/main.cpp) links the archive and owns main().
+include /opt/symbian/cxx/symbian-cxx.mk
+
+SMB   := /work/sources/SMB-Vanilla
+OUT   ?= /work/build/smb-e7
+PLAT  := $(SMB)/src/platform
+NES   := $(SMB)/Nes_Snd_Emu
+
+OPT      := -O2 -fno-strict-aliasing -fomit-frame-pointer
+INC      := -I$(SMB)/src -I$(PLAT) -I$(PLAT)/e7 -I$(NES) -I$(NES)/emu2413
+CFLAGS   := -std=gnu11 $(OPT) -fwrapv -w $(INC)
+CXXFLAGS := -std=gnu++17 $(OPT) -fno-exceptions -fno-rtti -w $(INC)
+
+CORE_COMMON := common.c common_sound.c area.c
+SMB1_O  := $(addprefix $(OUT)/obj/smb1/,$(CORE_COMMON:.c=.o)) $(OUT)/obj/smb1/smb1only.o
+SMB2J_O := $(addprefix $(OUT)/obj/smb2j/,$(CORE_COMMON:.c=.o)) $(OUT)/obj/smb2j/smb2jonly.o
+CORE_O  := $(OUT)/obj/core/smbcore.o
+
+APU_CXX := Blip_Buffer Multi_Buffer Nes_Apu Nes_Fds_Apu Nes_Fme7_Apu Nes_Mmc5_Apu \
+           Nes_Namco_Apu Nes_Oscs Nes_Vrc6_Apu Nes_Vrc7_Apu
+APU_O   := $(addprefix $(OUT)/obj/apu/,$(addsuffix .o,$(APU_CXX))) $(OUT)/obj/apu/emu2413.o
+
+E7_O := $(OUT)/obj/e7/e7_game.o $(OUT)/obj/e7/e7_audio.o $(OUT)/obj/e7/render_raster.o
+
+all: $(OUT)/libsmb.a
+
+$(OUT)/libsmb.a: $(SMB1_O) $(SMB2J_O) $(CORE_O) $(APU_O) $(E7_O)
+	rm -f $@ && $(SYM_AR) rcs $@ $^
+
+$(OUT)/obj/smb1/%.o: $(SMB)/src/smbcore/%.c
+	@mkdir -p $(dir $@)
+	$(SYM_CC) $(CFLAGS) -DSMB1_MODE -c $< -o $@
+$(OUT)/obj/smb2j/%.o: $(SMB)/src/smbcore/%.c
+	@mkdir -p $(dir $@)
+	$(SYM_CC) $(CFLAGS) -DSMB2J_MODE -c $< -o $@
+$(OUT)/obj/core/%.o: $(SMB)/src/smbcore/%.c
+	@mkdir -p $(dir $@)
+	$(SYM_CC) $(CFLAGS) -c $< -o $@
+
+$(OUT)/obj/apu/emu2413.o: $(NES)/emu2413/emu2413.c
+	@mkdir -p $(dir $@)
+	$(SYM_CC) $(CFLAGS) -c $< -o $@
+$(OUT)/obj/apu/%.o: $(NES)/nes_apu/%.cpp
+	@mkdir -p $(dir $@)
+	$(SYM_CXX) $(CXXFLAGS) -c $< -o $@
+
+$(OUT)/obj/e7/render_raster.o: $(PLAT)/render_raster.c
+	@mkdir -p $(dir $@)
+	$(SYM_CC) $(CFLAGS) -c $< -o $@
+$(OUT)/obj/e7/e7_game.o: $(PLAT)/e7/e7_game.c
+	@mkdir -p $(dir $@)
+	$(SYM_CC) $(CFLAGS) -c $< -o $@
+$(OUT)/obj/e7/e7_audio.o: $(PLAT)/e7/e7_audio.cpp
+	@mkdir -p $(dir $@)
+	$(SYM_CXX) $(CXXFLAGS) -c $< -o $@
+
+clean:
+	rm -rf $(OUT)

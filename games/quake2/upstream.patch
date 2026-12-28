@@ -1,0 +1,977 @@
+Changes to https://github.com/idsoftware/quake2.git for the Nokia E7.
+Base commit: e024f028e5750ade36e59bf92b597010a0ee0dd8
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: GPL-2.0-or-later
+lf: client/cl_cin.c
+lf: client/cl_fx.c
+lf: client/cl_tent.c
+lf: client/menu.c
+lf: game/q_shared.c
+lf: qcommon/files.c
+lf: ref_gl/gl_rsurf.c
+lf: server/sv_ccmds.c
+
+diff --git a/client/cl_cin.c b/client/cl_cin.c
+index 18ea81a..d446158 100644
+--- a/client/cl_cin.c
++++ b/client/cl_cin.c
+@@ -428,8 +428,8 @@ byte *SCR_ReadNextFrame (void)
+ {
+ 	int		r;
+ 	int		command;
+-	byte	samples[22050/14*4];
+-	byte	compressed[0x20000];
++	static byte	samples[22050/14*4];	// E7: static, the engine runs on the app's 256 KB main-thread stack
++	static byte	compressed[0x20000];
+ 	int		size;
+ 	byte	*pic;
+ 	cblock_t	in, huf1;
+diff --git a/client/cl_fx.c b/client/cl_fx.c
+index 32c7dec..93d4172 100644
+--- a/client/cl_fx.c
++++ b/client/cl_fx.c
+@@ -253,6 +253,14 @@ void CL_ParseMuzzleFlash (void)
+ 	silenced = weapon & MZ_SILENCED;
+ 	weapon &= ~MZ_SILENCED;
+ 
++#ifdef E7
++	if (i == cl.playernum + 1)
++	{
++		void E7_VibraShot (int weapon, int silenced);	/* e7/in_e7.c */
++		E7_VibraShot (weapon, silenced);
++	}
++#endif
++
+ 	pl = &cl_entities[i];
+ 
+ 	dl = CL_AllocDlight (i);
+diff --git a/client/cl_tent.c b/client/cl_tent.c
+index 24e1ea4..cad6fee 100644
+--- a/client/cl_tent.c
++++ b/client/cl_tent.c
+@@ -20,6 +20,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ // cl_tent.c -- client side temporary entities
+ 
+ #include "client.h"
++#ifdef E7
++void E7_VibraExplosion (vec3_t pos, int big);	/* e7/in_e7.c: buzz the phone */
++#endif
+ 
+ typedef enum
+ {
+@@ -835,6 +838,9 @@ void CL_ParseTEnt (void)
+ 	case TE_GRENADE_EXPLOSION:
+ 	case TE_GRENADE_EXPLOSION_WATER:
+ 		MSG_ReadPos (&net_message, pos);
++#ifdef E7
++		E7_VibraExplosion (pos, 0);
++#endif
+ 
+ 		ex = CL_AllocExplosion ();
+ 		VectorCopy (pos, ex->ent.origin);
+@@ -883,6 +889,9 @@ void CL_ParseTEnt (void)
+ 	case TE_ROCKET_EXPLOSION_WATER:
+ 	case TE_EXPLOSION1_NP:						// PMM
+ 		MSG_ReadPos (&net_message, pos);
++#ifdef E7
++		E7_VibraExplosion (pos, type == TE_EXPLOSION1_BIG);
++#endif
+ 
+ 		ex = CL_AllocExplosion ();
+ 		VectorCopy (pos, ex->ent.origin);
+@@ -928,6 +937,9 @@ void CL_ParseTEnt (void)
+ 
+ 	case TE_BFG_BIGEXPLOSION:
+ 		MSG_ReadPos (&net_message, pos);
++#ifdef E7
++		E7_VibraExplosion (pos, 1);
++#endif
+ 		CL_BFGExplosionParticles (pos);
+ 		break;
+ 
+diff --git a/client/client.h b/client/client.h
+index 61824f8..3fa8c5c 100644
+--- a/client/client.h
++++ b/client/client.h
+@@ -1,3 +1,5 @@
++#ifndef CLIENT_H
++#define CLIENT_H
+ /*
+ Copyright (C) 1997-2001 Id Software, Inc.
+ 
+@@ -559,6 +561,7 @@ void CL_TrapParticles (entity_t *ent);
+ //
+ void M_Init (void);
+ void M_Keydown (int key);
++qboolean M_Touch (int x, int y);
+ void M_Draw (void);
+ void M_Menu_Main_f (void);
+ void M_ForceMenuOff (void);
+@@ -582,3 +585,5 @@ void x86_TimerStop( void );
+ void x86_TimerInit( unsigned long smallest, unsigned longest );
+ unsigned long *x86_TimerGetHistogram( void );
+ #endif
++
++#endif
+diff --git a/client/menu.c b/client/menu.c
+index 169eec4..138a994 100644
+--- a/client/menu.c
++++ b/client/menu.c
+@@ -48,6 +48,7 @@ void M_Menu_Main_f (void);
+ 	void M_Menu_Options_f (void);
+ 		void M_Menu_Keys_f (void);
+ 	void M_Menu_Quit_f (void);
++	void M_Menu_KeyGuide_f (void);
+ 
+ 	void M_Menu_Credits( void );
+ 
+@@ -734,6 +735,10 @@ static void KeyBindingFunc( void *self )
+ 	Menu_SetStatusBar( &s_keys_menu, "press a key or button for this action" );
+ }
+ 
++/* E7: Backspace backs out of menus (in_e7.c), it can't clear a binding here;
++   picking a new key for a row that has two replaces them */
++#define KEYS_HINT "enter to change, backspace to go back"
++
+ static void Keys_MenuInit( void )
+ {
+ 	int y = 0;
+@@ -953,7 +958,7 @@ static void Keys_MenuInit( void )
+ 
+ 	Menu_AddItem( &s_keys_menu, ( void * ) &s_keys_help_computer_action );
+ 	
+-	Menu_SetStatusBar( &s_keys_menu, "enter to change, backspace to clear" );
++	Menu_SetStatusBar( &s_keys_menu, KEYS_HINT );
+ 	Menu_Center( &s_keys_menu );
+ }
+ 
+@@ -977,7 +982,7 @@ static const char *Keys_MenuKey( int key )
+ 			Cbuf_InsertText (cmd);
+ 		}
+ 		
+-		Menu_SetStatusBar( &s_keys_menu, "enter to change, backspace to clear" );
++		Menu_SetStatusBar( &s_keys_menu, KEYS_HINT );
+ 		bind_grab = false;
+ 		return menu_out_sound;
+ 	}
+@@ -1018,6 +1023,8 @@ extern cvar_t *in_joystick;
+ static menuframework_s	s_options_menu;
+ static menuaction_s		s_options_defaults_action;
+ static menuaction_s		s_options_customize_options_action;
++static menuaction_s		s_options_keyguide_action;
++static menuaction_s		s_options_tilt_action;
+ static menuslider_s		s_options_sensitivity_slider;
+ static menulist_s		s_options_freelook_box;
+ static menulist_s		s_options_noalttab_box;
+@@ -1027,7 +1034,13 @@ static menulist_s		s_options_lookspring_box;
+ static menulist_s		s_options_lookstrafe_box;
+ static menulist_s		s_options_crosshair_box;
+ static menuslider_s		s_options_sfxvolume_slider;
+-static menulist_s		s_options_joystick_box;
++static menulist_s		s_options_joystick_box;	// E7: "touch controls" (cvar e7_touch)
++static menulist_s		s_options_swap_box;
++static menulist_s		s_options_btnside_box;
++static menulist_s		s_options_vibra_box;		// E7: phone vibration (cvar e7_vibra)
++static menuslider_s		s_options_vibrastr_slider;	// E7: its strength (cvar e7_vibra_strength)
++static menulist_s		s_options_brightness_box;	// E7: screen brightness (cvar e7_brightness, in_e7.c applies it)
++static menuslider_s		s_options_touchlook_slider;	// E7: touch look speed (cvar e7_look)
+ static menulist_s		s_options_cdvolume_box;
+ static menulist_s		s_options_quality_list;
+ static menulist_s		s_options_compatibility_list;
+@@ -1040,7 +1053,39 @@ static void CrosshairFunc( void *unused )
+ 
+ static void JoystickFunc( void *unused )
+ {
+-	Cvar_SetValue( "in_joystick", s_options_joystick_box.curvalue );
++	Cvar_SetValue( "e7_touch", s_options_joystick_box.curvalue );
++}
++
++extern int e7_buttons_left( void );
++static void BtnSideFunc( void *unused )
++{
++	Cbuf_AddText( va( "e7_buttonside %d\n", s_options_btnside_box.curvalue ) );
++}
++
++static void SwapFunc( void *unused )
++{
++	Cbuf_AddText( va( "e7_swapsides %d\n", s_options_swap_box.curvalue ) );
++}
++
++void e7vibra_config( int enabled, int strength );
++void e7vibra_preview( void );
++
++static void VibraFunc( void *unused )
++{
++	Cvar_SetValue( "e7_vibra", s_options_vibra_box.curvalue );
++	Cvar_SetValue( "e7_vibra_strength", s_options_vibrastr_slider.curvalue * 10 );
++	e7vibra_config( (int)Cvar_VariableValue( "e7_vibra" ), (int)Cvar_VariableValue( "e7_vibra_strength" ) );
++	e7vibra_preview();
++}
++
++static void BrightnessFunc( void *unused )
++{
++	Cvar_SetValue( "e7_brightness", s_options_brightness_box.curvalue );
++}
++
++static void TouchLookFunc( void *unused )
++{
++	Cvar_SetValue( "e7_look", s_options_touchlook_slider.curvalue / 10.0F );
+ }
+ 
+ static void CustomizeControlsFunc( void *unused )
+@@ -1048,6 +1093,17 @@ static void CustomizeControlsFunc( void *unused )
+ 	M_Menu_Keys_f();
+ }
+ 
++void M_Menu_Tilt_f (void);
++static void TiltMenuFunc( void *unused )
++{
++	M_Menu_Tilt_f();
++}
++void M_Menu_KeyGuide_f (void);
++static void KeyGuideFunc( void *unused )
++{
++	M_Menu_KeyGuide_f();
++}
++
+ static void AlwaysRunFunc( void *unused )
+ {
+ 	Cvar_SetValue( "cl_run", s_options_alwaysrun_box.curvalue );
+@@ -1099,8 +1155,13 @@ static void ControlsSetMenuItemValues( void )
+ 	Cvar_SetValue( "crosshair", ClampCvar( 0, 3, crosshair->value ) );
+ 	s_options_crosshair_box.curvalue		= crosshair->value;
+ 
+-	Cvar_SetValue( "in_joystick", ClampCvar( 0, 1, in_joystick->value ) );
+-	s_options_joystick_box.curvalue		= in_joystick->value;
++	s_options_joystick_box.curvalue		= ClampCvar( 0, 2, Cvar_VariableValue( "e7_touch" ) );
++	s_options_btnside_box.curvalue		= e7_buttons_left();
++	s_options_swap_box.curvalue			= Cvar_VariableValue( "e7_swap" ) != 0;
++	s_options_touchlook_slider.curvalue	= ClampCvar( 1, 10, Cvar_VariableValue( "e7_look" ) * 10 );
++	s_options_vibra_box.curvalue		= Cvar_VariableValue( "e7_vibra" ) != 0;
++	s_options_vibrastr_slider.curvalue	= ClampCvar( 1, 10, Cvar_VariableValue( "e7_vibra_strength" ) / 10 );
++	s_options_brightness_box.curvalue	= ClampCvar( 0, 3, Cvar_VariableValue( "e7_brightness" ) );
+ 
+ 	s_options_noalttab_box.curvalue			= win_noalttab->value;
+ }
+@@ -1196,6 +1257,13 @@ void Options_MenuInit( void )
+ 	{
+ 		"low", "high", 0
+ 	};
++	static const char *btnside_names[] = { "right side", "left side", 0 };
++	static const char *brightness_names[] = { "auto", "low", "mid", "high", 0 };
++	static const char *swap_names[] = { "move left, look right", "look left, move right", 0 };
++	static const char *touch_names[] =
++	{
++		"off", "auto", "always", 0
++	};
+ 
+ 	static const char *compatibility_items[] =
+ 	{
+@@ -1320,25 +1388,81 @@ void Options_MenuInit( void )
+ 	s_options_joystick_box.generic.type = MTYPE_SPINCONTROL;
+ 	s_options_joystick_box.generic.x	= 0;
+ 	s_options_joystick_box.generic.y	= 120;
+-	s_options_joystick_box.generic.name	= "use joystick";
++	s_options_joystick_box.generic.name	= "touch controls";
+ 	s_options_joystick_box.generic.callback = JoystickFunc;
+-	s_options_joystick_box.itemnames = yesno_names;
++	s_options_joystick_box.itemnames = touch_names;
++
++	s_options_btnside_box.generic.type = MTYPE_SPINCONTROL;
++	s_options_btnside_box.generic.x	= 0;
++	s_options_btnside_box.generic.y	= 0;
++	s_options_btnside_box.generic.name	= "touch buttons";
++	s_options_btnside_box.generic.callback = BtnSideFunc;
++	s_options_btnside_box.itemnames = btnside_names;
++
++	s_options_swap_box.generic.type = MTYPE_SPINCONTROL;
++	s_options_swap_box.generic.x	= 0;
++	s_options_swap_box.generic.y	= 0;
++	s_options_swap_box.generic.name	= "touch sides";
++	s_options_swap_box.generic.callback = SwapFunc;
++	s_options_swap_box.itemnames = swap_names;
++
++	s_options_touchlook_slider.generic.type	= MTYPE_SLIDER;
++	s_options_touchlook_slider.generic.x	= 0;
++	s_options_touchlook_slider.generic.y	= 130;
++	s_options_touchlook_slider.generic.name	= "touch look speed";
++	s_options_touchlook_slider.generic.callback = TouchLookFunc;
++	s_options_touchlook_slider.minvalue		= 1;
++	s_options_touchlook_slider.maxvalue		= 10;
++
++	s_options_vibra_box.generic.type = MTYPE_SPINCONTROL;
++	s_options_vibra_box.generic.x	= 0;
++	s_options_vibra_box.generic.y	= 0;
++	s_options_vibra_box.generic.name	= "vibration";
++	s_options_vibra_box.generic.callback = VibraFunc;
++	s_options_vibra_box.itemnames = yesno_names;
++
++	s_options_vibrastr_slider.generic.type	= MTYPE_SLIDER;
++	s_options_vibrastr_slider.generic.x	= 0;
++	s_options_vibrastr_slider.generic.y	= 0;
++	s_options_vibrastr_slider.generic.name	= "vibration strength";
++	s_options_vibrastr_slider.generic.callback = VibraFunc;
++	s_options_vibrastr_slider.minvalue		= 1;
++	s_options_vibrastr_slider.maxvalue		= 10;
++
++	s_options_brightness_box.generic.type = MTYPE_SPINCONTROL;
++	s_options_brightness_box.generic.x	= 0;
++	s_options_brightness_box.generic.y	= 0;
++	s_options_brightness_box.generic.name	= "brightness";
++	s_options_brightness_box.generic.callback = BrightnessFunc;
++	s_options_brightness_box.itemnames = brightness_names;
+ 
+ 	s_options_customize_options_action.generic.type	= MTYPE_ACTION;
+ 	s_options_customize_options_action.generic.x		= 0;
+-	s_options_customize_options_action.generic.y		= 140;
++	s_options_customize_options_action.generic.y		= 150;
+ 	s_options_customize_options_action.generic.name	= "customize controls";
+ 	s_options_customize_options_action.generic.callback = CustomizeControlsFunc;
+ 
++	s_options_keyguide_action.generic.type	= MTYPE_ACTION;
++	s_options_keyguide_action.generic.x		= 0;
++	s_options_keyguide_action.generic.y		= 160;
++	s_options_keyguide_action.generic.name	= "key guide";
++	s_options_keyguide_action.generic.callback = KeyGuideFunc;
++
++	s_options_tilt_action.generic.type	= MTYPE_ACTION;
++	s_options_tilt_action.generic.x		= 0;
++	s_options_tilt_action.generic.y		= 170;
++	s_options_tilt_action.generic.name	= "touch layout / tilt";
++	s_options_tilt_action.generic.callback = TiltMenuFunc;
++
+ 	s_options_defaults_action.generic.type	= MTYPE_ACTION;
+ 	s_options_defaults_action.generic.x		= 0;
+-	s_options_defaults_action.generic.y		= 150;
++	s_options_defaults_action.generic.y		= 180;
+ 	s_options_defaults_action.generic.name	= "reset defaults";
+ 	s_options_defaults_action.generic.callback = ControlsResetDefaultsFunc;
+ 
+ 	s_options_console_action.generic.type	= MTYPE_ACTION;
+ 	s_options_console_action.generic.x		= 0;
+-	s_options_console_action.generic.y		= 160;
++	s_options_console_action.generic.y		= 190;
+ 	s_options_console_action.generic.name	= "go to console";
+ 	s_options_console_action.generic.callback = ConsoleFunc;
+ 
+@@ -1347,18 +1471,29 @@ void Options_MenuInit( void )
+ 	Menu_AddItem( &s_options_menu, ( void * ) &s_options_sfxvolume_slider );
+ 	Menu_AddItem( &s_options_menu, ( void * ) &s_options_cdvolume_box );
+ 	Menu_AddItem( &s_options_menu, ( void * ) &s_options_quality_list );
+-	Menu_AddItem( &s_options_menu, ( void * ) &s_options_compatibility_list );
+ 	Menu_AddItem( &s_options_menu, ( void * ) &s_options_sensitivity_slider );
+ 	Menu_AddItem( &s_options_menu, ( void * ) &s_options_alwaysrun_box );
+-	Menu_AddItem( &s_options_menu, ( void * ) &s_options_invertmouse_box );
+-	Menu_AddItem( &s_options_menu, ( void * ) &s_options_lookspring_box );
+-	Menu_AddItem( &s_options_menu, ( void * ) &s_options_lookstrafe_box );
+ 	Menu_AddItem( &s_options_menu, ( void * ) &s_options_freelook_box );
+ 	Menu_AddItem( &s_options_menu, ( void * ) &s_options_crosshair_box );
+ 	Menu_AddItem( &s_options_menu, ( void * ) &s_options_joystick_box );
++	Menu_AddItem( &s_options_menu, ( void * ) &s_options_swap_box );
++	Menu_AddItem( &s_options_menu, ( void * ) &s_options_btnside_box );
++	Menu_AddItem( &s_options_menu, ( void * ) &s_options_touchlook_slider );
++	Menu_AddItem( &s_options_menu, ( void * ) &s_options_vibra_box );
++	Menu_AddItem( &s_options_menu, ( void * ) &s_options_vibrastr_slider );
++	Menu_AddItem( &s_options_menu, ( void * ) &s_options_brightness_box );
+ 	Menu_AddItem( &s_options_menu, ( void * ) &s_options_customize_options_action );
++	Menu_AddItem( &s_options_menu, ( void * ) &s_options_keyguide_action );
++	Menu_AddItem( &s_options_menu, ( void * ) &s_options_tilt_action );
+ 	Menu_AddItem( &s_options_menu, ( void * ) &s_options_defaults_action );
+ 	Menu_AddItem( &s_options_menu, ( void * ) &s_options_console_action );
++
++	/* E7: the stock layout needs 480 lines; pack the rows so it fits in 240 */
++	{
++		int i;
++		for ( i = 0; i < s_options_menu.nitems; i++ )
++			( ( menucommon_s * ) s_options_menu.items[i] )->y = i * 10;
++	}
+ }
+ 
+ void Options_MenuDraw (void)
+@@ -3941,6 +4076,7 @@ M_Init
+ */
+ void M_Init (void)
+ {
++	Cmd_AddCommand ("keyguide", M_Menu_KeyGuide_f);
+ 	Cmd_AddCommand ("menu_main", M_Menu_Main_f);
+ 	Cmd_AddCommand ("menu_game", M_Menu_Game_f);
+ 		Cmd_AddCommand ("menu_loadgame", M_Menu_LoadGame_f);
+@@ -3979,6 +4115,7 @@ void M_Draw (void)
+ 	else
+ 		re.DrawFadeScreen ();
+ 
++	qmenu_lastdrawn = NULL;
+ 	m_drawfunc ();
+ 
+ 	// delay playing the enter sound until after the
+@@ -4007,3 +4144,222 @@ void M_Keydown (int key)
+ }
+ 
+ 
++
++
++/*
++=================
++M_Touch (E7)
++
++A tap at (x,y), in render pixels, while a menu is up. Returns true if the tap
++did something.
++=================
++*/
++qboolean M_Touch (int x, int y)
++{
++	if (cls.key_dest != key_menu || !m_drawfunc)
++		return false;
++
++	if (m_drawfunc == M_Main_Draw)
++	{
++		int i = (y - (viddef.height / 2 - 110) - 9) / 40;
++		if (y < (viddef.height / 2 - 110) || i < 0 || i >= MAIN_ITEMS)
++			return false;
++		if (x < (int)viddef.width / 3)
++			return false;
++		m_main_cursor = i;
++		M_Keydown (K_ENTER);
++		return true;
++	}
++	if (m_drawfunc == M_Quit_Draw)
++	{
++		M_Keydown (x > (int)viddef.width / 2 ? 'y' : 'n');
++		return true;
++	}
++	if (qmenu_lastdrawn)
++		return Menu_Touch (qmenu_lastdrawn, x, y);
++	// credits, help screens and so on: any tap goes on
++	M_Keydown (K_ENTER);
++	return true;
++}
++
++
++/*
++=======================================================================
++
++KEY GUIDE (E7): what each action is bound to right now, read from the live
++bindings, so it always matches "customize controls".
++
++=======================================================================
++*/
++static const struct { const char *label; const char *cmd; } guide_rows[] =
++{
++	{ "move forward",  "+forward" },
++	{ "move back",     "+back" },
++	{ "strafe left",   "+moveleft" },
++	{ "strafe right",  "+moveright" },
++	{ "turn left",     "+left" },
++	{ "turn right",    "+right" },
++	{ "look up",       "+lookup" },
++	{ "look down",     "+lookdown" },
++	{ "fire",          "+attack" },
++	{ "jump",          "+moveup" },
++	{ "crouch",        "+movedown" },
++	{ "run",           "+speed" },
++	{ "next weapon",   "weapnext" },
++	{ "prev weapon",   "weapprev" },
++	{ "inventory",     "inven" },
++	{ "use item",      "invuse" },
++	{ "scores",        "score" },
++	{ "menu",          "togglemenu" },
++	{ "this guide",    "keyguide" },
++};
++#define GUIDE_ROWS (int)(sizeof(guide_rows)/sizeof(guide_rows[0]))
++
++static void KeyGuide_Draw (void)
++{
++	int i, k, y, x = viddef.width / 2;
++	int rowh = (viddef.height >= 240) ? 10 : 8;
++
++	y = (viddef.height - (GUIDE_ROWS + 4) * rowh) / 2;
++	if (y < 0) y = 0;
++	Menu_DrawString (x - 4 * 9, y, "KEY GUIDE");
++	y += rowh * 2;
++
++	for (i = 0; i < GUIDE_ROWS; i++, y += rowh)
++	{
++		char keys[48];
++		keys[0] = 0;
++		for (k = 0; k < 256; k++)
++		{
++			if (keybindings[k] && !Q_stricmp (keybindings[k], guide_rows[i].cmd))
++			{
++				if (keys[0] && strlen (keys) + strlen (Key_KeynumToString (k)) < sizeof(keys) - 3)
++					strcat (keys, ", ");
++				if (strlen (keys) + strlen (Key_KeynumToString (k)) < sizeof(keys) - 1)
++					strcat (keys, Key_KeynumToString (k));
++			}
++		}
++		Menu_DrawStringR2LDark (x - 8, y, (char *) guide_rows[i].label);
++		Menu_DrawString (x + 8, y, keys[0] ? keys : "-");
++	}
++	Menu_DrawString (x - 17 * 8, y + rowh / 2, "touch: left=move right=look");
++	Menu_DrawString (x - 17 * 8, y + rowh / 2 + rowh, "rebind: options > customize");
++}
++
++static const char *KeyGuide_Key (int key)
++{
++	M_PopMenu ();
++	return menu_out_sound;
++}
++
++void M_Menu_KeyGuide_f (void)
++{
++	M_PushMenu (KeyGuide_Draw, KeyGuide_Key);
++}
++
++
++/*
++=======================================================================
++
++TILT CONTROLS (E7): steer / aim by tilting the phone (accelerometer)
++
++=======================================================================
++*/
++static menuframework_s	s_tilt_menu;
++static menuaction_s		s_tilt_layout;
++static menulist_s		s_tilt_mode;
++static menuslider_s		s_tilt_sens;
++static menulist_s		s_tilt_dir;
++static menuaction_s		s_tilt_calib;
++static menulist_s		s_tilt_tv;
++
++static void TiltModeFunc( void *u )  { Cvar_SetValue( "e7_tilt", s_tilt_mode.curvalue ); }
++static void TiltSensFunc( void *u )  { Cvar_SetValue( "e7_tiltsens", s_tilt_sens.curvalue ); }
++static void TiltDirFunc( void *u )   { Cvar_SetValue( "e7_tiltinv", s_tilt_dir.curvalue ); }
++static void TiltLayoutFunc( void *u ) { Cbuf_AddText( "e7_edit\n" ); M_ForceMenuOff(); }
++static void TiltCalibFunc( void *u ) { Cbuf_AddText( "e7_calibrate\n" ); M_PopMenu(); }
++static void TiltTvFunc( void *u )    { Cvar_SetValue( "e7_tvhide", s_tilt_tv.curvalue == 0 ); }
++
++static void Tilt_MenuInit( void )
++{
++	static const char *mode_names[] = { "off", "steer (lean to turn)", "steer + pitch", 0 };
++	static const char *dir_names[] = { "normal", "inverted", 0 };
++	static const char *tv_names[] = { "only MENU", "all", 0 };
++
++	s_tilt_menu.x = viddef.width * 0.50;
++	s_tilt_menu.nitems = 0;
++
++	s_tilt_mode.generic.type = MTYPE_SPINCONTROL;
++	s_tilt_mode.generic.x = 0;
++	s_tilt_layout.generic.type = MTYPE_ACTION;
++	s_tilt_layout.generic.flags = QMF_LEFT_JUSTIFY;
++	s_tilt_layout.generic.x = -40;
++	s_tilt_layout.generic.y = 0;
++	s_tilt_layout.generic.name = "move / resize touch buttons";
++	s_tilt_layout.generic.callback = TiltLayoutFunc;
++
++	s_tilt_mode.generic.y = 20;
++	s_tilt_mode.generic.name = "tilt aim";
++	s_tilt_mode.generic.callback = TiltModeFunc;
++	s_tilt_mode.itemnames = mode_names;
++	s_tilt_mode.curvalue = Cvar_VariableValue( "e7_tilt" );
++
++	s_tilt_sens.generic.type = MTYPE_SLIDER;
++	s_tilt_sens.generic.x = 0;
++	s_tilt_sens.generic.y = 30;
++	s_tilt_sens.generic.name = "tilt speed";
++	s_tilt_sens.generic.callback = TiltSensFunc;
++	s_tilt_sens.minvalue = 1;
++	s_tilt_sens.maxvalue = 10;
++	s_tilt_sens.curvalue = Cvar_VariableValue( "e7_tiltsens" );
++
++	s_tilt_dir.generic.type = MTYPE_SPINCONTROL;
++	s_tilt_dir.generic.x = 0;
++	s_tilt_dir.generic.y = 40;
++	s_tilt_dir.generic.name = "tilt direction";
++	s_tilt_dir.generic.callback = TiltDirFunc;
++	s_tilt_dir.itemnames = dir_names;
++	s_tilt_dir.curvalue = Cvar_VariableValue( "e7_tiltinv" ) != 0;
++
++	s_tilt_calib.generic.type = MTYPE_ACTION;
++	s_tilt_calib.generic.flags = QMF_LEFT_JUSTIFY;
++	s_tilt_calib.generic.x = -40;
++	s_tilt_calib.generic.y = 60;
++	s_tilt_calib.generic.name = "hold level, tap: calibrate";
++	s_tilt_calib.generic.callback = TiltCalibFunc;
++
++	s_tilt_tv.generic.type = MTYPE_SPINCONTROL;
++	s_tilt_tv.generic.x = 0;
++	s_tilt_tv.generic.y = 80;
++	s_tilt_tv.generic.name = Cvar_VariableValue( "e7_hdmi" ) ? "HDMI buttons (TV on)" : "HDMI buttons";
++	s_tilt_tv.generic.callback = TiltTvFunc;
++	s_tilt_tv.itemnames = tv_names;
++	s_tilt_tv.curvalue = Cvar_VariableValue( "e7_tvhide" ) == 0;
++
++	Menu_AddItem( &s_tilt_menu, &s_tilt_layout );
++	Menu_AddItem( &s_tilt_menu, &s_tilt_mode );
++	Menu_AddItem( &s_tilt_menu, &s_tilt_sens );
++	Menu_AddItem( &s_tilt_menu, &s_tilt_dir );
++	Menu_AddItem( &s_tilt_menu, &s_tilt_calib );
++	Menu_AddItem( &s_tilt_menu, &s_tilt_tv );
++	Menu_Center( &s_tilt_menu );
++}
++
++static void Tilt_MenuDraw( void )
++{
++	s_tilt_menu.x = viddef.width * 0.50;
++	Menu_Center( &s_tilt_menu );
++	Menu_AdjustCursor( &s_tilt_menu, 1 );
++	Menu_Draw( &s_tilt_menu );
++}
++
++static const char *Tilt_MenuKey( int key )
++{
++	return Default_MenuKey( &s_tilt_menu, key );
++}
++
++void M_Menu_Tilt_f (void)
++{
++	Tilt_MenuInit();
++	M_PushMenu( Tilt_MenuDraw, Tilt_MenuKey );
++}
+diff --git a/client/qmenu.c b/client/qmenu.c
+index 3d7c599..57c0af6 100644
+--- a/client/qmenu.c
++++ b/client/qmenu.c
+@@ -342,11 +342,15 @@ void Menu_Center( menuframework_s *menu )
+ 	menu->y = ( VID_HEIGHT - height ) / 2;
+ }
+ 
++menuframework_s *qmenu_lastdrawn;	// E7: the menu drawn this frame, for touch hit-testing
++
+ void Menu_Draw( menuframework_s *menu )
+ {
+ 	int i;
+ 	menucommon_s *item;
+ 
++	qmenu_lastdrawn = menu;
++
+ 	/*
+ 	** draw contents
+ 	*/
+@@ -672,3 +676,66 @@ void SpinControl_Draw( menulist_s *s )
+ 	}
+ }
+ 
++
++
++/*
++=================
++Menu_Touch (E7)
++
++A tap at (x,y) in render pixels. Moves the cursor to the row under the finger and
++activates it: actions run, spin controls cycle, sliders jump to the tapped spot.
++Returns true if a row was hit.
++=================
++*/
++qboolean Menu_Touch( menuframework_s *m, int x, int y )
++{
++	int i, best = -1, bestd = 9999;
++
++	for ( i = 0; i < m->nitems; i++ )
++	{
++		menucommon_s *it = ( menucommon_s * ) m->items[i];
++		int cy, d;
++
++		if ( it->type == MTYPE_SEPARATOR || ( it->flags & QMF_GRAYED ) )
++			continue;
++		cy = m->y + it->y + 4;
++		d = y - cy;
++		if ( d < 0 ) d = -d;
++		if ( d < bestd ) { bestd = d; best = i; }
++	}
++	if ( best < 0 || bestd > 9 )
++		return false;
++
++	m->cursor = best;
++	{
++		menucommon_s *it = ( menucommon_s * ) m->items[best];
++		switch ( it->type )
++		{
++		case MTYPE_SLIDER:
++		{
++			menuslider_s *s = ( menuslider_s * ) it;
++			int x0 = m->x + it->x + RCOLUMN_OFFSET + 8;
++			float f = ( x - x0 ) / ( float )( ( SLIDER_RANGE - 1 ) * 8 );
++
++			if ( x < x0 - 4 )		// label side: step down
++				Slider_DoSlide( s, -1 );
++			else
++			{
++				if ( f < 0 ) f = 0;
++				if ( f > 1 ) f = 1;
++				s->curvalue = s->minvalue + f * ( s->maxvalue - s->minvalue );
++				if ( s->generic.callback )
++					s->generic.callback( s );
++			}
++			break;
++		}
++		case MTYPE_SPINCONTROL:
++			SpinControl_DoEnter( ( menulist_s * ) it );
++			break;
++		default:
++			Menu_SelectItem( m );
++			break;
++		}
++	}
++	return true;
++}
+diff --git a/client/qmenu.h b/client/qmenu.h
+index 1e43795..fcd6818 100644
+--- a/client/qmenu.h
++++ b/client/qmenu.h
+@@ -138,3 +138,6 @@ void	 Menu_DrawStringR2L( int, int, const char * );
+ void	 Menu_DrawStringR2LDark( int, int, const char * );
+ 
+ #endif
++
++extern menuframework_s *qmenu_lastdrawn;
++qboolean Menu_Touch( menuframework_s *m, int x, int y );
+diff --git a/client/ref.h b/client/ref.h
+index eeac633..54d8c97 100644
+--- a/client/ref.h
++++ b/client/ref.h
+@@ -1,3 +1,5 @@
++#ifndef REF_H
++#define REF_H
+ /*
+ Copyright (C) 1997-2001 Id Software, Inc.
+ 
+@@ -226,3 +228,5 @@ typedef struct
+ typedef	refexport_t	(*GetRefAPI_t) (refimport_t);
+ 
+ #endif // __REF_H
++
++#endif
+diff --git a/game/g_items.c b/game/g_items.c
+index c493d6a..9ce8d39 100644
+--- a/game/g_items.c
++++ b/game/g_items.c
+@@ -40,9 +40,9 @@ gitem_armor_t jacketarmor_info	= { 25,  50, .30, .00, ARMOR_JACKET};
+ gitem_armor_t combatarmor_info	= { 50, 100, .60, .30, ARMOR_COMBAT};
+ gitem_armor_t bodyarmor_info	= {100, 200, .80, .60, ARMOR_BODY};
+ 
+-static int	jacket_armor_index;
+-static int	combat_armor_index;
+-static int	body_armor_index;
++int	jacket_armor_index;
++int	combat_armor_index;
++int	body_armor_index;
+ static int	power_screen_index;
+ static int	power_shield_index;
+ 
+diff --git a/game/q_shared.c b/game/q_shared.c
+index 9f640a3..c39b505 100644
+--- a/game/q_shared.c
++++ b/game/q_shared.c
+@@ -1224,7 +1224,7 @@ void Com_sprintf (char *dest, int size, char *fmt, ...)
+ {
+ 	int		len;
+ 	va_list		argptr;
+-	char	bigbuffer[0x10000];
++	static char	bigbuffer[0x10000];	// E7: static, the engine runs on the app's 256 KB main-thread stack
+ 
+ 	va_start (argptr,fmt);
+ 	len = vsprintf (bigbuffer,fmt,argptr);
+diff --git a/game/q_shared.h b/game/q_shared.h
+index 67517d2..385b716 100644
+--- a/game/q_shared.h
++++ b/game/q_shared.h
+@@ -1,3 +1,5 @@
++#ifndef Q_SHARED_H
++#define Q_SHARED_H
+ /*
+ Copyright (C) 1997-2001 Id Software, Inc.
+ 
+@@ -1198,3 +1200,5 @@ typedef struct
+ extern int vidref_val;
+ // PGM
+ // ==================
++
++#endif
+diff --git a/qcommon/common.c b/qcommon/common.c
+index 25e28dc..d94b988 100644
+--- a/qcommon/common.c
++++ b/qcommon/common.c
+@@ -1429,6 +1429,7 @@ void Qcommon_Init (int argc, char **argv)
+ 	FS_InitFilesystem ();
+ 
+ 	Cbuf_AddText ("exec default.cfg\n");
++	{ extern const char *e7_default_cfg; Cbuf_AddText ((char *)e7_default_cfg); }	// E7 keyboard layout
+ 	Cbuf_AddText ("exec config.cfg\n");
+ 
+ 	Cbuf_AddEarlyCommands (true);
+diff --git a/qcommon/files.c b/qcommon/files.c
+index cebe1e8..b294acd 100644
+--- a/qcommon/files.c
++++ b/qcommon/files.c
+@@ -453,7 +453,7 @@ pack_t *FS_LoadPackFile (char *packfile)
+ 	int				numpackfiles;
+ 	pack_t			*pack;
+ 	FILE			*packhandle;
+-	dpackfile_t		info[MAX_FILES_IN_PACK];
++	static dpackfile_t	info[MAX_FILES_IN_PACK];	// E7: static, the engine runs on the app's 256 KB main-thread stack (this alone is 256 KB)
+ 	unsigned		checksum;
+ 
+ 	packhandle = fopen(packfile, "rb");
+diff --git a/qcommon/qcommon.h b/qcommon/qcommon.h
+index cab7103..673ea6e 100644
+--- a/qcommon/qcommon.h
++++ b/qcommon/qcommon.h
+@@ -1,3 +1,5 @@
++#ifndef QCOMMON_H
++#define QCOMMON_H
+ /*
+ Copyright (C) 1997-2001 Id Software, Inc.
+ 
+@@ -824,3 +826,5 @@ void SV_Frame (int msec);
+ 
+ 
+ 
++
++#endif
+diff --git a/qcommon/qfiles.h b/qcommon/qfiles.h
+index b17b6c4..9e13f7d 100644
+--- a/qcommon/qfiles.h
++++ b/qcommon/qfiles.h
+@@ -1,3 +1,5 @@
++#ifndef QFILES_H
++#define QFILES_H
+ /*
+ Copyright (C) 1997-2001 Id Software, Inc.
+ 
+@@ -480,3 +482,5 @@ typedef struct
+ 	int		numareaportals;
+ 	int		firstareaportal;
+ } darea_t;
++
++#endif
+diff --git a/ref_gl/gl_draw.c b/ref_gl/gl_draw.c
+index 3e56c85..ba1a4b6 100644
+--- a/ref_gl/gl_draw.c
++++ b/ref_gl/gl_draw.c
+@@ -318,8 +318,8 @@ extern unsigned	r_rawpalette[256];
+ 
+ void Draw_StretchRaw (int x, int y, int w, int h, int cols, int rows, byte *data)
+ {
+-	unsigned	image32[256*256];
+-	unsigned char image8[256*256];
++	static unsigned	image32[256*256];
++	static unsigned char image8[256*256];
+ 	int			i, j, trows;
+ 	byte		*source;
+ 	int			frac, fracstep;
+diff --git a/ref_gl/gl_image.c b/ref_gl/gl_image.c
+index 786f488..05185ef 100644
+--- a/ref_gl/gl_image.c
++++ b/ref_gl/gl_image.c
+@@ -967,8 +967,8 @@ qboolean uploaded_paletted;
+ qboolean GL_Upload32 (unsigned *data, int width, int height,  qboolean mipmap)
+ {
+ 	int			samples;
+-	unsigned	scaled[256*256];
+-	unsigned char paletted_texture[256*256];
++	static unsigned	scaled[256*256];
++	static unsigned char paletted_texture[256*256];
+ 	int			scaled_width, scaled_height;
+ 	int			i, c;
+ 	byte		*scan;
+@@ -1175,7 +1175,7 @@ static qboolean IsPowerOf2( int value )
+ 
+ qboolean GL_Upload8 (byte *data, int width, int height,  qboolean mipmap, qboolean is_sky )
+ {
+-	unsigned	trans[512*256];
++	static unsigned	trans[512*256];
+ 	int			i, s;
+ 	int			p;
+ 
+diff --git a/ref_gl/gl_rsurf.c b/ref_gl/gl_rsurf.c
+index 1741828..cbe9e75 100644
+--- a/ref_gl/gl_rsurf.c
++++ b/ref_gl/gl_rsurf.c
+@@ -1027,6 +1027,52 @@ e->angles[2] = -e->angles[2];	// stupid quake bug
+ =============================================================
+ */
+ 
++#ifdef E7
++/*
++E7: the world's lightmapped surfaces are drawn sorted by texture, then
++lightmap, instead of in BSP order. Each texture or lightmap change ends a draw
++call, and on the SGX530 each costs ~0.1 ms of driver time: in BSP order nearly
++every surface was its own draw call (~200 a frame).
++*/
++typedef struct { image_t *image; int lm; msurface_t *surf; } e7_mtsurf_t;
++static e7_mtsurf_t	e7_mtsurfs[MAX_MAP_FACES];
++static int			e7_nmtsurfs;
++
++static void E7_QueueLightmappedPoly (msurface_t *surf)
++{
++	e7_mtsurf_t *q;
++
++	if (e7_nmtsurfs >= MAX_MAP_FACES)
++	{
++		GL_RenderLightmappedPoly (surf);
++		return;
++	}
++	q = &e7_mtsurfs[e7_nmtsurfs++];
++	q->image = R_TextureAnimation (surf->texinfo);
++	q->lm = surf->lightmaptexturenum;
++	q->surf = surf;
++}
++
++static int E7_MtSurfCompare (const void *a, const void *b)
++{
++	const e7_mtsurf_t *x = (const e7_mtsurf_t *) a, *y = (const e7_mtsurf_t *) b;
++
++	if (x->image != y->image)
++		return x->image->texnum - y->image->texnum;
++	return x->lm - y->lm;
++}
++
++static void E7_DrawQueuedLightmappedPolys (void)
++{
++	int i;
++
++	qsort (e7_mtsurfs, e7_nmtsurfs, sizeof(e7_mtsurfs[0]), E7_MtSurfCompare);
++	for (i = 0; i < e7_nmtsurfs; i++)
++		GL_RenderLightmappedPoly (e7_mtsurfs[i].surf);
++	e7_nmtsurfs = 0;
++}
++#endif
++
+ /*
+ ================
+ R_RecursiveWorldNode
+@@ -1133,7 +1179,11 @@ void R_RecursiveWorldNode (mnode_t *node)
+ 		{
+ 			if ( qglMTexCoord2fSGIS && !( surf->flags & SURF_DRAWTURB ) )
+ 			{
++#ifdef E7
++				E7_QueueLightmappedPoly( surf );
++#else
+ 				GL_RenderLightmappedPoly( surf );
++#endif
+ 			}
+ 			else
+ 			{
+@@ -1232,6 +1282,9 @@ void R_DrawWorld (void)
+ 			GL_TexEnv( GL_MODULATE );
+ 
+ 		R_RecursiveWorldNode (r_worldmodel->nodes);
++#ifdef E7
++		E7_DrawQueuedLightmappedPolys ();
++#endif
+ 
+ 		GL_EnableMultitexture( false );
+ 	}
+diff --git a/server/sv_ccmds.c b/server/sv_ccmds.c
+index ebe6203..8b06e99 100644
+--- a/server/sv_ccmds.c
++++ b/server/sv_ccmds.c
+@@ -193,7 +193,7 @@ void CopyFile (char *src, char *dst)
+ {
+ 	FILE	*f1, *f2;
+ 	int		l;
+-	byte	buffer[65536];
++	static byte	buffer[65536];	// E7: static, the engine runs on the app's 256 KB main-thread stack
+ 
+ 	Com_DPrintf ("CopyFile (%s, %s)\n", src, dst);
+ 

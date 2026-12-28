@@ -1,0 +1,2611 @@
+Changes to https://github.com/FWGS/xash3d-fwgs.git for the Nokia E7.
+Base commit: 707596f4905689ec224e993fcaa4d4ad66aa67d6
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: GPL-3.0-or-later
+
+diff --git a/common/backends.h b/common/backends.h
+index 1003ad4..674931b 100644
+--- a/common/backends.h
++++ b/common/backends.h
+@@ -22,6 +22,7 @@ GNU General Public License for more details.
+ #define VIDEO_FBDEV   3
+ #define VIDEO_DOS     4
+ #define VIDEO_PS4     5
++#define VIDEO_E7      6
+ 
+ // audio backends (XASH_SOUND)
+ #define SOUND_NULL     0
+@@ -29,6 +30,7 @@ GNU General Public License for more details.
+ #define SOUND_PSP      2
+ #define SOUND_ALSA     3
+ #define SOUND_PS4      4
++#define SOUND_E7       5
+ 
+ // input (XASH_INPUT)
+ #define INPUT_NULL    0
+@@ -36,6 +38,7 @@ GNU General Public License for more details.
+ #define INPUT_PSP     2
+ #define INPUT_EVDEV   3
+ #define INPUT_PS4     4
++#define INPUT_E7      5
+ 
+ // timer (XASH_TIMER)
+ #define TIMER_NULL  0 // not used
+@@ -53,6 +56,7 @@ GNU General Public License for more details.
+ #define MSGBOX_WIN32   3
+ #define MSGBOX_NSWITCH 4
+ #define MSGBOX_SAILFISH 5
++#define MSGBOX_E7      6
+ 
+ // library loading (XASH_LIB)
+ #define LIB_NULL   0
+diff --git a/common/defaults.h b/common/defaults.h
+index a48e47f..89a548e 100644
+--- a/common/defaults.h
++++ b/common/defaults.h
+@@ -39,6 +39,10 @@ SETUP BACKENDS DEFINITIONS
+ 		#define XASH_INPUT     INPUT_EVDEV
+ 		#define XASH_SOUND     SOUND_ALSA
+ 		#define XASH_USE_EVDEV 1
++	#elif XASH_SYMBIAN // video, sound, input come from the Qt frontend (halflife/e7)
++		#define XASH_VIDEO     VIDEO_E7
++		#define XASH_INPUT     INPUT_E7
++		#define XASH_SOUND     SOUND_E7
+ 	#elif XASH_DOS4GW
+ 		#define XASH_VIDEO     VIDEO_DOS
+ 		#define XASH_REDUCE_FD 1 // usually only 10-20 fds available
+@@ -70,6 +74,8 @@ SETUP BACKENDS DEFINITIONS
+ 		#define XASH_MESSAGEBOX MSGBOX_NSWITCH
+ 	#elif XASH_PSP
+ 		#define XASH_MESSAGEBOX MSGBOX_PSP
++	#elif XASH_SYMBIAN
++		#define XASH_MESSAGEBOX MSGBOX_E7
+ 	#else // !XASH_WIN32
+ 		#define XASH_MESSAGEBOX MSGBOX_STDERR
+ 	#endif // !XASH_WIN32
+@@ -151,6 +157,12 @@ Default build-depended cvar and constant values
+ 	#define DEFAULT_MODE_WIDTH   1280
+ 	#define DEFAULT_MODE_HEIGHT  720
+ 	#define DEFAULT_ALLOWCONSOLE 1
++#elif XASH_SYMBIAN
++	#define DEFAULT_TOUCH_ENABLE "1"
++	#define DEFAULT_M_IGNORE     "1"
++	#define DEFAULT_MODE_WIDTH   640
++	#define DEFAULT_MODE_HEIGHT  360
++	#define DEFAULT_ALLOWCONSOLE 1
+ #elif XASH_PSVITA
+ 	#define DEFAULT_TOUCH_ENABLE "1"
+ 	#define DEFAULT_M_IGNORE     "1"
+diff --git a/engine/client/cl_view.c b/engine/client/cl_view.c
+index b428096..a256679 100644
+--- a/engine/client/cl_view.c
++++ b/engine/client/cl_view.c
+@@ -386,7 +386,14 @@ V_RenderView
+ 
+ ==================
+ */
++#if XASH_SYMBIAN
++static void V_RenderView_e7inner( void );
++#endif
++#if XASH_SYMBIAN
++static void V_RenderView_e7inner( void )
++#else
+ void V_RenderView( void )
++#endif
+ {
+ 	// HACKHACK: make ref params static
+ 	// not really critical but allows client.dll to take address of refdef and don't trigger ASan
+@@ -530,7 +537,14 @@ V_PostRender
+ 
+ ==================
+ */
++#if XASH_SYMBIAN
++static void V_PostRender_e7inner( void );
++#endif
++#if XASH_SYMBIAN
++static void V_PostRender_e7inner( void )
++#else
+ void V_PostRender( void )
++#endif
+ {
+ 	qboolean		draw_2d = false;
+ 
+@@ -586,3 +600,29 @@ void V_PostRender( void )
+ 
+ 	V_CheckGammaEnd();
+ }
++
++#if XASH_SYMBIAN
++// Nokia E7 perf log: time of this frame phase (sys_con.c counters)
++void V_RenderView( void )
++{
++	extern unsigned long long e7_t[], e7_now_us( void );
++	extern unsigned e7_n[];
++	const unsigned long long t0 = e7_now_us();
++	V_RenderView_e7inner();
++	e7_t[9] += e7_now_us() - t0;
++	e7_n[9]++;
++}
++#endif
++
++#if XASH_SYMBIAN
++// Nokia E7 perf log: time of this frame phase (sys_con.c counters)
++void V_PostRender( void )
++{
++	extern unsigned long long e7_t[], e7_now_us( void );
++	extern unsigned e7_n[];
++	const unsigned long long t0 = e7_now_us();
++	V_PostRender_e7inner();
++	e7_t[10] += e7_now_us() - t0;
++	e7_n[10]++;
++}
++#endif
+diff --git a/engine/client/console.c b/engine/client/console.c
+index c7b35c5..b367f38 100644
+--- a/engine/client/console.c
++++ b/engine/client/console.c
+@@ -24,14 +24,23 @@ GNU General Public License for more details.
+ #include "utflib.h"
+ 
+ static CVAR_DEFINE_AUTO( scr_conspeed, "600", FCVAR_ARCHIVE, "console moving speed" );
++#if XASH_SYMBIAN
++// Nokia E7: no console lines over the game view (they stay in the console)
++static CVAR_DEFINE_AUTO( con_notifytime, "0", FCVAR_ARCHIVE, "notify time to live" );
++#else
+ static CVAR_DEFINE_AUTO( con_notifytime, "3", FCVAR_ARCHIVE, "notify time to live" );
++#endif
+ CVAR_DEFINE_AUTO( con_fontsize, "1", FCVAR_ARCHIVE, "console font number (0, 1 or 2)" );
+ static CVAR_DEFINE_AUTO( con_fontrender, "2", FCVAR_ARCHIVE, "console font render mode (0: additive, 1: holes, 2: trans)" );
+ static CVAR_DEFINE_AUTO( con_charset, "cp1251", FCVAR_ARCHIVE, "console font charset (only cp1251 supported now)" );
+ static CVAR_DEFINE_AUTO( con_fontscale, "1.0", FCVAR_ARCHIVE, "scale font texture" );
+ static CVAR_DEFINE_AUTO( con_fontnum, "-1", FCVAR_ARCHIVE, "console font number (0, 1 or 2), -1 for autoselect" );
+ static CVAR_DEFINE_AUTO( con_color, "240 180 24", FCVAR_ARCHIVE, "set a custom console color" );
++#if XASH_SYMBIAN
++static CVAR_DEFINE_AUTO( scr_drawversion, "0", FCVAR_ARCHIVE, "draw version in menu or screenshots, doesn't affect console" );
++#else
+ static CVAR_DEFINE_AUTO( scr_drawversion, "1", FCVAR_ARCHIVE, "draw version in menu or screenshots, doesn't affect console" );
++#endif
+ static CVAR_DEFINE_AUTO( con_oldfont, "0", 0, "use legacy font from gfx.wad, might be missing or broken" );
+ static CVAR_DEFINE_AUTO( con_showcompletion, "1", FCVAR_ARCHIVE, "perform simplified autocompletion while typing" );
+ 
+diff --git a/engine/client/input/in_touch.c b/engine/client/input/in_touch.c
+index ad53218..08acd88 100644
+--- a/engine/client/input/in_touch.c
++++ b/engine/client/input/in_touch.c
+@@ -18,6 +18,9 @@ GNU General Public License for more details.
+ #include "math.h"
+ #include "vgui_draw.h"
+ #include "mobility_int.h"
++#if XASH_INPUT == INPUT_E7
++#include "e7_host.h"
++#endif
+ 
+ #if !XASH_NO_TOUCH
+ 
+@@ -1629,6 +1632,10 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
+ 
+ void Touch_Draw( void )
+ {
++#if XASH_INPUT == INPUT_E7
++	if( e7_joystick_active() )
++		return;
++#endif
+ 	if( !touch.initialized || ( !touch_enable.value && !touch.clientonly ))
+ 		return;
+ 
+diff --git a/engine/client/parse/cl_parse.c b/engine/client/parse/cl_parse.c
+index 61de1f4..830d018 100644
+--- a/engine/client/parse/cl_parse.c
++++ b/engine/client/parse/cl_parse.c
+@@ -1006,8 +1006,13 @@ void CL_ParseClientData( sizebuf_t *msg, connprotocol_t proto )
+ 	// did we drop some frames?
+ 	if( i > cl.last_incoming_sequence + 1 )
+ 	{
+-		// mark as dropped
+-		for( j = cl.last_incoming_sequence + 1; j < i; j++ )
++		// mark as dropped; only the last CL_UPDATE_BACKUP frames are kept, so
++		// skip the rest (after a reconnect the gap is huge and this loop
++		// alone took ~0.5 s of a level load on the Nokia E7)
++		j = cl.last_incoming_sequence + 1;
++		if( i - j > CL_UPDATE_BACKUP )
++			j = i - CL_UPDATE_BACKUP;
++		for( ; j < i; j++ )
+ 		{
+ 			if( cl.frames[j & CL_UPDATE_MASK].receivedtime >= 0.0 )
+ 			{
+@@ -1691,6 +1696,9 @@ void CL_RegisterResources( sizebuf_t *msg, connprotocol_t proto )
+ 		if( !cl.video_prepped && !cl.audio_prepped )
+ 		{
+ 			Con_Printf( "Setting up renderer...\n" );
++#if XASH_SYMBIAN
++			Sys_E7LoadTotals();
++#endif
+ 
+ 			// load tempent sprites (glowshell, muzzleflashes etc)
+ 			CL_LoadClientSprites ();
+diff --git a/engine/client/sound/s_load.c b/engine/client/sound/s_load.c
+index 25e1e88..2501caa 100644
+--- a/engine/client/sound/s_load.c
++++ b/engine/client/sound/s_load.c
+@@ -99,7 +99,11 @@ static wavdata_t *S_CreateDefaultSound( void )
+ S_LoadSound
+ =================
+ */
++#if XASH_SYMBIAN
++static wavdata_t *S_LoadSound_e7inner( sfx_t *sfx )
++#else
+ wavdata_t *S_LoadSound( sfx_t *sfx )
++#endif
+ {
+ 	wavdata_t	*sc = NULL;
+ 
+@@ -386,3 +390,17 @@ void S_FreeSounds( void )
+ 
+ 	s_numSfx = 0;
+ }
++
++#if XASH_SYMBIAN
++// Nokia E7 load timing (sys_con.c, Sys_E7LoadTotals)
++wavdata_t *S_LoadSound( sfx_t *sfx )
++{
++	extern unsigned long long e7_now_us( void ), e7_t[];
++	extern unsigned e7_n[];
++	const unsigned long long t0 = e7_now_us();
++	wavdata_t * r = S_LoadSound_e7inner( sfx );
++	e7_t[5] += e7_now_us() - t0;
++	e7_n[5]++;
++	return r;
++}
++#endif
+diff --git a/engine/client/sound/s_main.c b/engine/client/sound/s_main.c
+index 2cd7030..ed6517c 100644
+--- a/engine/client/sound/s_main.c
++++ b/engine/client/sound/s_main.c
+@@ -1607,7 +1607,14 @@ SND_UpdateSound
+ Called once each time through the main loop
+ ============
+ */
++#if XASH_SYMBIAN
++static void SND_UpdateSound_e7inner( void );
++#endif
++#if XASH_SYMBIAN
++static void SND_UpdateSound_e7inner( void )
++#else
+ void SND_UpdateSound( void )
++#endif
+ {
+ 	if( !snd.initialized ) return;
+ 
+@@ -2072,3 +2079,16 @@ void S_Shutdown( void )
+ 	SNDDMA_Shutdown ();
+ 	Mem_FreePool( &sndpool );
+ }
++
++#if XASH_SYMBIAN
++// Nokia E7 perf log: time of this frame phase (sys_con.c counters)
++void SND_UpdateSound( void )
++{
++	extern unsigned long long e7_t[], e7_now_us( void );
++	extern unsigned e7_n[];
++	const unsigned long long t0 = e7_now_us();
++	SND_UpdateSound_e7inner();
++	e7_t[11] += e7_now_us() - t0;
++	e7_n[11]++;
++}
++#endif
+diff --git a/engine/client/sound/s_stream.c b/engine/client/sound/s_stream.c
+index e74a4d2..ebec969 100644
+--- a/engine/client/sound/s_stream.c
++++ b/engine/client/sound/s_stream.c
+@@ -95,6 +95,23 @@ S_StartBackgroundTrack
+ */
+ void S_StartBackgroundTrack( const char *introTrack, const char *mainTrack, int position, qboolean fullpath )
+ {
++#if XASH_SYMBIAN
++	// a level change restores the music with "music <track> <loop> <pos>"
++	// although the same track is still playing: reopening and seeking it
++	// cost a 0.3-0.6 s hitch on the E7 (slow far reads on the memory card),
++	// so the playing stream simply carries on
++	if( position != 0 && s_bgTrack.stream && introTrack && *introTrack != '*' )
++	{
++		const char *loop = ( mainTrack && *mainTrack != '*' ) ? mainTrack : "";
++
++		if( !Q_stricmp( s_bgTrack.current, introTrack ) && !Q_stricmp( s_bgTrack.loopName, loop ))
++		{
++			s_bgTrack.fade_end = 0.0;
++			s_bgTrack.source = cls.key_dest;
++			return;
++		}
++	}
++#endif
+ 	S_StopBackgroundTrack();
+ 
+ 	if( !snd.initialized ) return;
+diff --git a/engine/common/host.c b/engine/common/host.c
+index 8b43cfc..1a1fc78 100644
+--- a/engine/common/host.c
++++ b/engine/common/host.c
+@@ -41,6 +41,9 @@ GNU General Public License for more details.
+ 
+ host_parm_t host;	// host parms
+ static jmp_buf return_from_main_buf;
++#if XASH_SYMBIAN
++static double e7_oldtime;
++#endif
+ 
+ /*
+ ===============
+@@ -1352,6 +1355,11 @@ int EXPORT Host_Main( int argc, char **argv, const char *progname, int bChangeGa
+ 	PS4_AllowHideSplash( );
+ #endif
+ 
++#if XASH_SYMBIAN
++	// the Qt frontend owns the loop and calls Host_E7Frame from a timer
++	e7_oldtime = oldtime;
++	return 0;
++#endif
+ 	// main window message loop
+ 	while( host.status != HOST_CRASHED )
+ 	{
+@@ -1363,6 +1371,30 @@ int EXPORT Host_Main( int argc, char **argv, const char *progname, int bChangeGa
+ 	return 0;
+ }
+ 
++#if XASH_SYMBIAN
++/*
++=================
++Host_E7Frame
++
++one pass of the main loop for the Symbian frontend; returns 0 once the engine
++quit (Sys_Quit/Sys_Error longjmp back here) or crashed
++=================
++*/
++int Host_E7Frame( void )
++{
++	double newtime;
++
++	if( setjmp( return_from_main_buf ))
++		return 0;
++	if( host.status == HOST_CRASHED )
++		return 0;
++	newtime = Platform_DoubleTime();
++	COM_Frame( newtime - e7_oldtime );
++	e7_oldtime = newtime;
++	return host.status != HOST_CRASHED;
++}
++#endif
++
+ void EXPORT Host_Shutdown( void );
+ void EXPORT Host_Shutdown( void )
+ {
+diff --git a/engine/common/model.c b/engine/common/model.c
+index b93b896..5cba2b1 100644
+--- a/engine/common/model.c
++++ b/engine/common/model.c
+@@ -296,7 +296,12 @@ Mod_LoadModel
+ Loads a model into the cache
+ ==================
+ */
++#if XASH_SYMBIAN
++static model_t *Mod_LoadModel( model_t *mod, qboolean crash );
++static model_t *Mod_LoadModel_e7inner( model_t *mod, qboolean crash )
++#else
+ static model_t *Mod_LoadModel( model_t *mod, qboolean crash )
++#endif
+ {
+ 	char		tempname[MAX_QPATH];
+ 	fs_offset_t		length = 0;
+@@ -694,3 +699,17 @@ int EXPORT Fuzz_Mod_LoadModel( const uint8_t *Data, size_t Size )
+ }
+ 
+ #endif // XASH_LLVM_LIBFUZZER
++
++#if XASH_SYMBIAN
++// Nokia E7 load timing (sys_con.c, Sys_E7LoadTotals)
++static model_t *Mod_LoadModel( model_t *mod, qboolean crash )
++{
++	extern unsigned long long e7_now_us( void ), e7_t[];
++	extern unsigned e7_n[];
++	const unsigned long long t0 = e7_now_us();
++	model_t * r = Mod_LoadModel_e7inner( mod, crash );
++	e7_t[6] += e7_now_us() - t0;
++	e7_n[6]++;
++	return r;
++}
++#endif
+diff --git a/engine/common/sys_con.c b/engine/common/sys_con.c
+index 13035cf..e294b46 100644
+--- a/engine/common/sys_con.c
++++ b/engine/common/sys_con.c
+@@ -77,7 +77,18 @@ static void Sys_FlushStdout( void )
+ static void Sys_FlushLogfile( void )
+ {
+ 	if( s_ld.logfile )
++	{
++#if XASH_SYMBIAN
++		// Nokia E7: a flush is a write to the file server; level loads print
++		// hundreds of lines. Flush at most every 0.25 s (a crash loses less)
++		static double last;
++		const double now = Platform_DoubleTime();
++		if( now - last < 0.25 )
++			return;
++		last = now;
++#endif
+ 		fflush( s_ld.logfile );
++	}
+ }
+ 
+ void Sys_InitLog( void )
+@@ -298,6 +309,31 @@ static void Sys_PrintStdout( const char *logtime, size_t logtime_len, const char
+ 	XRcon_Print( stripped );
+ }
+ 
++#if XASH_SYMBIAN
++// Nokia E7 load timing: totals since start (filesystem/io.c, gl2_shim.c)
++// the counters live here: the filesystem and renderer are linked as
++// relocatable objects whose own symbols are local, but they can reach ours.
++// 0 file reads, 1 file opens/stats/dir scans, 2 file writes, 3 GL texture
++// uploads (driver), 4 memory allocs, 5 sound loads, 6 model loads (all of it)
++unsigned long long e7_t[12]; // 8..11: per-frame server, 3D view, 2D/HUD, sound (perf log)
++unsigned e7_n[12];
++unsigned long long e7_fs_bytes;
++
++void Sys_E7LoadTotals( void )
++{
++	static const char *const names[] = { "file reads", "file opens/stats", "file writes", "GL uploads",
++		"mem allocs", "sound loads", "model loads" };
++	char line[512];
++	if( !Sys_CheckParm( "-log" )) // diagnostics only with E:\halflife\log
++		return;
++	size_t len = Q_snprintf( line, sizeof( line ), "Load totals (ms, calls):" );
++	for( int i = 0; i < 7; i++ )
++		len += Q_snprintf( line + len, sizeof( line ) - len, " %s %u (%u)%s", names[i],
++			(uint)( e7_t[i] / 1000 ), e7_n[i], i == 0 ? "" : "," );
++	Con_Printf( "%s; %u KB read\n", line, (uint)( e7_fs_bytes >> 10 ));
++}
++#endif
++
+ void Sys_PrintLog( const char *pMsg )
+ {
+ 	static char lastchar;
+@@ -352,6 +388,16 @@ void Sys_PrintLog( const char *pMsg )
+ 			logtime_len = strftime( logtime, sizeof( logtime ), "[%Y:%m:%d|%H:%M:%S] ", crt_tm ); //full time
+ 			logtime_len = Q_min( logtime_len, sizeof( logtime ) - 1 ); // just in case
+ 		}
++#if XASH_SYMBIAN
++		else if( crt_tm != NULL )
++		{
++			// Nokia E7: seconds.milliseconds since start on every line, to
++			// see which loading step is slow (integers: %f is garbled here)
++			const unsigned ms = (unsigned)( Platform_DoubleTime() * 1000.0 );
++			logtime_len = Q_snprintf( logtime, sizeof( logtime ), "[%u.%03u] ", ms / 1000, ms % 1000 );
++			logtime_len = Q_min( logtime_len, sizeof( logtime ) - 1 );
++		}
++#endif
+ 		else
+ 		{
+ 			logtime[0] = '\0';
+diff --git a/engine/common/system.h b/engine/common/system.h
+index ef6270f..87093a6 100644
+--- a/engine/common/system.h
++++ b/engine/common/system.h
+@@ -80,6 +80,9 @@ void Sys_DestroyConsole( void );
+ void Sys_CloseLog( const char *finalmsg );
+ void Sys_InitLog( void );
+ void Sys_PrintLog( const char *pMsg );
++#if XASH_SYMBIAN
++void Sys_E7LoadTotals( void );
++#endif
+ int Sys_LogFileNo( void );
+ 
+ // text messages
+diff --git a/engine/common/zone.c b/engine/common/zone.c
+index a0d9c23..c65a050 100644
+--- a/engine/common/zone.c
++++ b/engine/common/zone.c
+@@ -236,7 +236,11 @@ static qboolean Mem_CheckAllocHeaderSmall( const char *func, const memheader_sma
+ 	return true;
+ }
+ 
++#if XASH_SYMBIAN
++static void *_Mem_Alloc_e7inner( poolhandle_t poolptr, size_t size, qboolean clear, const char *filename, int fileline )
++#else
+ void *_Mem_Alloc( poolhandle_t poolptr, size_t size, qboolean clear, const char *filename, int fileline )
++#endif
+ {
+ 	if( size <= 0 )
+ 		return NULL;
+@@ -724,3 +728,17 @@ void Memory_Init( void )
+ 	poolchain = NULL;
+ 	poolcount = 0;
+ }
++
++#if XASH_SYMBIAN
++// Nokia E7 load timing (sys_con.c, Sys_E7LoadTotals)
++void *_Mem_Alloc( poolhandle_t poolptr, size_t size, qboolean clear, const char *filename, int fileline )
++{
++	extern unsigned long long e7_now_us( void ), e7_t[];
++	extern unsigned e7_n[];
++	const unsigned long long t0 = e7_now_us();
++	void * r = _Mem_Alloc_e7inner( poolptr, size, clear, filename, fileline );
++	e7_t[4] += e7_now_us() - t0;
++	e7_n[4]++;
++	return r;
++}
++#endif
+diff --git a/engine/platform/platform.h b/engine/platform/platform.h
+index 4b1e40c..b5bd3f3 100644
+--- a/engine/platform/platform.h
++++ b/engine/platform/platform.h
+@@ -336,7 +336,7 @@ static inline qboolean Platform_LibraryExists( const char *name, qboolean gamedi
+ 
+ ==============================================================================
+ */
+-#if XASH_SDL >= 2 || XASH_PS4
++#if XASH_SDL >= 2 || XASH_PS4 || XASH_SYMBIAN
+ void Platform_Vibrate( float life, char flags ); // left for compatibility
+ void Platform_Vibrate2( float time, int low_freq, int high_freq, uint flags );
+ #else
+@@ -400,7 +400,7 @@ static inline qboolean Platform_MouseConnected( void ) { return true; }
+ #if XASH_SDL || XASH_DOS
+ void Platform_RunEvents( void );
+ void Platform_MouseMove( float *x, float *y );
+-#elif XASH_PS4 // the gamepad, keyboard and mouse are polled in Platform_RunEvents
++#elif XASH_PS4 || XASH_SYMBIAN // the gamepad, keyboard and mouse are polled in Platform_RunEvents
+ void Platform_RunEvents( void );
+ void Platform_MouseMove( float *x, float *y );
+ #else
+@@ -414,7 +414,7 @@ static inline void Platform_MouseMove( float *x, float *y )
+ 
+ // rect is the area where the text is edited, in render coordinates, so the platform
+ // might keep it visible when it shows the on-screen keyboard over the game
+-#if XASH_SDL >= 2 || XASH_PSVITA || XASH_DOS || XASH_USE_EVDEV || XASH_PS4
++#if XASH_SDL >= 2 || XASH_PSVITA || XASH_DOS || XASH_USE_EVDEV || XASH_PS4 || XASH_SYMBIAN
+ void Platform_EnableTextInput( qboolean enable, int x, int y, int w, int h );
+ #else
+ static inline void Platform_EnableTextInput( qboolean enable, int x, int y, int w, int h ) { }
+diff --git a/engine/server/sv_init.c b/engine/server/sv_init.c
+index 3df187a..ca51645 100644
+--- a/engine/server/sv_init.c
++++ b/engine/server/sv_init.c
+@@ -661,6 +661,9 @@ void SV_ActivateServer( int runPhysics )
+ 	if( svs.maxclients > 1 )
+ 		Con_Printf( "%i player server started\n", svs.maxclients );
+ 	else Con_Printf( "Game started\n" );
++#if XASH_SYMBIAN
++	Sys_E7LoadTotals();
++#endif
+ 
+ 	Log_Printf( "Started map \"%s\" (CRC \"%u\")\n", sv.name, sv.worldmapCRC );
+ 
+diff --git a/engine/server/sv_main.c b/engine/server/sv_main.c
+index 985e438..e217298 100644
+--- a/engine/server/sv_main.c
++++ b/engine/server/sv_main.c
+@@ -678,7 +678,14 @@ Host_ServerFrame
+ 
+ ==================
+ */
++#if XASH_SYMBIAN
++static void Host_ServerFrame_e7inner( void );
++#endif
++#if XASH_SYMBIAN
++static void Host_ServerFrame_e7inner( void )
++#else
+ void Host_ServerFrame( void )
++#endif
+ {
+ 	// update dedicated server status line in console
+ 	SV_UpdateStatusLine ();
+@@ -1159,3 +1166,16 @@ void SV_Shutdown( const char *finalmsg )
+ 
+ 	svs.initialized = false;
+ }
++
++#if XASH_SYMBIAN
++// Nokia E7 perf log: time of this frame phase (sys_con.c counters)
++void Host_ServerFrame( void )
++{
++	extern unsigned long long e7_t[], e7_now_us( void );
++	extern unsigned e7_n[];
++	const unsigned long long t0 = e7_now_us();
++	Host_ServerFrame_e7inner();
++	e7_t[8] += e7_now_us() - t0;
++	e7_n[8]++;
++}
++#endif
+diff --git a/filesystem/dir.c b/filesystem/dir.c
+index 4541703..728d61d 100644
+--- a/filesystem/dir.c
++++ b/filesystem/dir.c
+@@ -55,7 +55,9 @@ typedef struct dir_s
+ 
+ static qboolean Platform_GetDirectoryCaseSensitivity( const char *dir )
+ {
+-#if XASH_WIN32 || XASH_PSVITA || XASH_NSWITCH
++#if XASH_WIN32 || XASH_PSVITA || XASH_NSWITCH || XASH_SYMBIAN
++	// (Symbian: FAT memory card, case insensitive; scanning folders on every
++	// miss was a big part of the E7's level load time)
+ 	return false;
+ #elif XASH_ANDROID
+ 	// on Android, doing code below causes crash in MediaProviderGoogle.apk!libfuse_jni.so
+diff --git a/filesystem/filesystem_internal.h b/filesystem/filesystem_internal.h
+index 8c83995..dc950e6 100644
+--- a/filesystem/filesystem_internal.h
++++ b/filesystem/filesystem_internal.h
+@@ -271,4 +271,59 @@ searchpath_t *FS_AddAndroidAssets_Fullpath( const char *path, int flags );
+ }
+ #endif
+ 
++#if XASH_SYMBIAN && !defined( __cplusplus )
++// Nokia E7 load timing: time in open()/stat()/opendir()/readdir() (each is
++// a file-server round trip on Symbian), counted in the engine (sys_con.c)
++#include <fcntl.h>
++#include <sys/types.h>
++#include <sys/stat.h>
++#include <dirent.h>
++#include <stdarg.h>
++extern unsigned long long e7_t[], e7_now_us( void );
++extern unsigned e7_n[];
++static inline int e7_fs_open( const char *path, int flags, ... )
++{
++	const unsigned long long t = e7_now_us();
++	int mode = 0, r;
++	if( flags & O_CREAT )
++	{
++		va_list ap;
++		va_start( ap, flags );
++		mode = va_arg( ap, int );
++		va_end( ap );
++	}
++	r = open( path, flags, mode );
++	e7_t[1] += e7_now_us() - t;
++	e7_n[1]++;
++	return r;
++}
++static inline int e7_fs_stat( const char *path, struct stat *buf )
++{
++	const unsigned long long t = e7_now_us();
++	const int r = stat( path, buf );
++	e7_t[1] += e7_now_us() - t;
++	e7_n[1]++;
++	return r;
++}
++static inline DIR *e7_fs_opendir( const char *path )
++{
++	const unsigned long long t = e7_now_us();
++	DIR *r = opendir( path );
++	e7_t[1] += e7_now_us() - t;
++	e7_n[1]++;
++	return r;
++}
++static inline struct dirent *e7_fs_readdir( DIR *d )
++{
++	const unsigned long long t = e7_now_us();
++	struct dirent *r = readdir( d );
++	e7_t[1] += e7_now_us() - t;
++	return r;
++}
++#define open( ... ) e7_fs_open( __VA_ARGS__ )
++#define stat( p, b ) e7_fs_stat( p, b )
++#define opendir( p ) e7_fs_opendir( p )
++#define readdir( d ) e7_fs_readdir( d )
++#endif
++
+ #endif // FILESYSTEM_INTERNAL_H
+diff --git a/filesystem/io.c b/filesystem/io.c
+index d30047f..7a6760d 100644
+--- a/filesystem/io.c
++++ b/filesystem/io.c
+@@ -30,6 +30,43 @@ GNU General Public License for more details.
+ #include <stdio.h>
+ #include <stdarg.h>
+ #include <stdlib.h>
++#include <sys/time.h>
++#include <unistd.h>
++
++#if XASH_SYMBIAN
++// Nokia E7 load timing: time spent in read()/lseek() and bytes read,
++// printed by the client at each loading step (cl_parse.c)
++// (defined in the engine, sys_con.c: this library's own symbols are local)
++extern unsigned long long e7_t[], e7_fs_bytes, e7_now_us( void );
++extern unsigned e7_n[];
++static ssize_t e7_fs_read( int fd, void *buf, size_t n )
++{
++	const unsigned long long t = e7_now_us();
++	const ssize_t r = read( fd, buf, n );
++	e7_t[0] += e7_now_us() - t;
++	e7_n[0]++;
++	if( r > 0 ) e7_fs_bytes += r;
++	return r;
++}
++static off_t e7_fs_lseek( int fd, off_t off, int whence )
++{
++	const unsigned long long t = e7_now_us();
++	const off_t r = lseek( fd, off, whence );
++	e7_t[0] += e7_now_us() - t;
++	return r;
++}
++static ssize_t e7_fs_write( int fd, const void *buf, size_t n )
++{
++	const unsigned long long t = e7_now_us();
++	const ssize_t r = write( fd, buf, n );
++	e7_t[2] += e7_now_us() - t;
++	e7_n[2]++;
++	return r;
++}
++#define write e7_fs_write
++#define read e7_fs_read
++#define lseek e7_fs_lseek
++#endif
+ #include "port.h"
+ #include "crtlib.h"
+ #include "crclib.h"
+@@ -977,6 +1014,13 @@ qboolean FS_Rename( const char *oldname, const char *newname )
+ 		return false;
+ 
+ 	ret = rename( oldpath, newpath );
++#if XASH_SYMBIAN
++	{
++		void E7Stat_Forget( const char *path );
++		E7Stat_Forget( oldpath );
++		E7Stat_Forget( newpath );
++	}
++#endif
+ 	if( ret < 0 )
+ 	{
+ 		Con_Printf( "%s: failed to rename file %s (%s) to %s (%s): %s\n",
+@@ -1013,6 +1057,12 @@ qboolean GAME_EXPORT FS_Delete( const char *path )
+ 		return true;
+ 
+ 	ret = remove( real_path );
++#if XASH_SYMBIAN
++	{
++		void E7Stat_Forget( const char *path );
++		E7Stat_Forget( real_path );
++	}
++#endif
+ 	if( ret < 0 && errno != ENOENT )
+ 	{
+ 		Con_Printf( "%s: failed to delete file %s (%s): %s\n", __func__, real_path, path, strerror( errno ));
+diff --git a/filesystem/sys.c b/filesystem/sys.c
+index b490cfa..9e0a4cc 100644
+--- a/filesystem/sys.c
++++ b/filesystem/sys.c
+@@ -46,6 +46,10 @@ GNU General Public License for more details.
+ #include "filesystem_internal.h"
+ #include "common/com_strings.h"
+ 
++#if XASH_SYMBIAN
++void E7Stat_Forget( const char *path );
++#endif
++
+ #if !defined( O_BINARY )
+ 	#define O_BINARY 0
+ #endif
+@@ -170,6 +174,12 @@ void listdirectory( stringlist_t *list, const char *path, qboolean dirs_only )
+ 	}
+ 
+ 	_findclose( hFile );
++#elif defined( __SYMBIAN32__ )
++	// Open C's readdir reads past its entry buffer on big folders (90 files in
++	// valve/resource) and faults depending on the heap layout; the host lists
++	// the folder with the native file server (QDir) instead
++	extern void e7host_listdir( const char *path, void (*add)( void *ctx, const char *name ), void *ctx );
++	e7host_listdir( path, (void (*)( void *, const char * ))stringlistappend, list );
+ #else // !XASH_WIN32
+ 	DIR *dir = opendir( path );
+ 
+@@ -236,6 +246,9 @@ void FS_CreatePath( char *path )
+ #else // !XASH_WIN32
+ 			mkdir( path, S_IRWXU | S_IRWXG | S_IROTH | S_IXOTH );
+ #endif // !XASH_WIN32
++#if XASH_SYMBIAN
++			E7Stat_Forget( path );
++#endif
+ 			*ofs = save;
+ 		}
+ 	}
+@@ -262,6 +275,188 @@ int FS_SysFileTime( const char *filename )
+ 	return buf.st_mtime;
+ }
+ 
++#if XASH_SYMBIAN
++/*
++Nokia E7: every stat() is a ~3 ms round trip to the file server and a level
++load made thousands of them (FS_FindFile tries every search path; 2/3 of
++the load time). Results are cached per path (lower case, '/': FAT is case
++insensitive); a write, mkdir, rename or remove drops the path and its
++parent folders.
++*/
++typedef struct e7stat_s
++{
++	struct e7stat_s *next;
++	int kind; // -1 missing, 0 other, 1 file, 2 folder
++	char path[1];
++} e7stat_t;
++
++#define E7STAT_HASH 4096
++static e7stat_t *e7stat_table[E7STAT_HASH];
++
++static void E7Stat_Key( const char *path, char *key, size_t size )
++{
++	size_t i;
++	for( i = 0; path[i] && i < size - 1; i++ )
++		key[i] = path[i] == '\\' ? '/' : Q_tolower( path[i] );
++	while( i > 1 && key[i - 1] == '/' ) i--;
++	key[i] = 0;
++}
++
++static uint E7Stat_Hash( const char *key )
++{
++	uint h = 5381;
++	while( *key ) h = h * 33 + (byte)*key++;
++	return h & ( E7STAT_HASH - 1 );
++}
++
++static e7stat_t *E7Stat_Find( const char *key, uint h )
++{
++	for( e7stat_t *e = e7stat_table[h]; e; e = e->next )
++		if( !Q_strcmp( e->path, key ))
++			return e;
++	return NULL;
++}
++
++static e7stat_t *E7Stat_Add( const char *key, int kind )
++{
++	const uint h = E7Stat_Hash( key );
++	e7stat_t *e = E7Stat_Find( key, h );
++
++	if( e )
++		return e;
++	e = (e7stat_t *)malloc( sizeof( e7stat_t ) + Q_strlen( key ));
++	if( !e )
++		return NULL;
++	memcpy( e->path, key, Q_strlen( key ) + 1 );
++	e->kind = kind;
++	e->next = e7stat_table[h];
++	e7stat_table[h] = e;
++	return e;
++}
++
++static int E7Stat_Stat( const char *key )
++{
++	struct stat buf;
++
++	if( stat( key, &buf ) < 0 ) return -1;
++	if( S_ISREG( buf.st_mode )) return 1;
++	if( S_ISDIR( buf.st_mode )) return 2;
++	return 0;
++}
++
++// kinds: -1 missing, 0 other, 1 file, 2 folder, 3 listed in its folder
++// but type not known yet, 4 folder with every entry in the table (a name
++// not in the table is missing: no stat), 5 folder that could not be listed
++static int E7Stat_KindKey( char *key, char *real )
++{
++	const uint h = E7Stat_Hash( key );
++	e7stat_t *e = E7Stat_Find( key, h );
++	char *slash;
++	int pk;
++
++	if( !e )
++	{
++		// a lookup that misses costs a file-server round trip: list the
++		// parent folder once instead, so the next misses there are free
++		slash = Q_strrchr( key, '/' );
++		if( !slash || slash == key || slash[-1] == ':' || slash[-1] == '.' )
++		{
++			e = E7Stat_Add( key, E7Stat_Stat( real ));
++			return e ? ( e->kind >= 4 ? 2 : e->kind ) : E7Stat_Stat( real );
++		}
++
++		*slash = 0;
++		real[slash - key] = 0;
++		pk = E7Stat_KindKey( key, real );
++		if( pk == 2 )
++		{
++			e7stat_t *pe = E7Stat_Find( key, E7Stat_Hash( key ));
++			DIR *d = pe && pe->kind == 2 ? opendir( real ) : NULL;
++
++			if( d )
++			{
++				char child[MAX_SYSPATH];
++				struct dirent *de;
++
++				while(( de = readdir( d )) != NULL )
++				{
++					if( de->d_name[0] == '.' && ( !de->d_name[1] || ( de->d_name[1] == '.' && !de->d_name[2] )))
++						continue;
++					Q_snprintf( child, sizeof( child ), "%s/%s", key, de->d_name );
++					E7Stat_Key( child, child, sizeof( child ));
++					E7Stat_Add( child, 3 );
++				}
++				closedir( d );
++				pe->kind = 4;
++			}
++			else if( pe && pe->kind == 2 )
++				pe->kind = 5;
++		}
++		*slash = '/';
++		real[slash - key] = '/';
++
++		e = E7Stat_Find( key, h );
++		if( !e )
++		{
++			if( pk == 4 || pk == 2 ) // (2: just listed above, or unlistable)
++			{
++				e7stat_t *pe;
++				*slash = 0;
++				pe = E7Stat_Find( key, E7Stat_Hash( key ));
++				pk = pe ? pe->kind : 5;
++				*slash = '/';
++			}
++			e = E7Stat_Add( key, pk == 4 ? -1 : pk == 2 || pk == 5 ? E7Stat_Stat( real ) : -1 );
++			if( !e )
++				return -1;
++		}
++	}
++
++	if( e->kind == 3 )
++		e->kind = E7Stat_Stat( real );
++	return e->kind >= 4 ? 2 : e->kind;
++}
++
++static int E7Stat_Kind( const char *path )
++{
++	char key[MAX_SYSPATH], real[MAX_SYSPATH];
++	size_t i;
++
++	// key: the table's (lower case) name; real: the same path, in the
++	// caller's case, for the system calls (qemu profiling runs on Linux)
++	E7Stat_Key( path, key, sizeof( key ));
++	for( i = 0; key[i]; i++ )
++		real[i] = path[i] == '\\' ? '/' : path[i];
++	real[i] = 0;
++	return E7Stat_KindKey( key, real );
++}
++
++// forget a path and every folder above it (they may have been created)
++void E7Stat_Forget( const char *path )
++{
++	char key[MAX_SYSPATH];
++
++	E7Stat_Key( path, key, sizeof( key ));
++	for( ;; )
++	{
++		const uint h = E7Stat_Hash( key );
++		for( e7stat_t **pe = &e7stat_table[h]; *pe; )
++		{
++			if( !Q_strcmp( (*pe)->path, key ))
++			{
++				e7stat_t *dead = *pe;
++				*pe = dead->next;
++				free( dead );
++			}
++			else pe = &(*pe)->next;
++		}
++		char *slash = Q_strrchr( key, '/' );
++		if( !slash || slash == key ) break;
++		*slash = 0;
++	}
++}
++#endif
++
+ /*
+ ==================
+ FS_SysFileExists
+@@ -271,6 +466,9 @@ Look for a file in the filesystem only
+ */
+ qboolean FS_SysFileExists( const char *path )
+ {
++#if XASH_SYMBIAN
++	return E7Stat_Kind( path ) == 1;
++#endif
+ #if XASH_WIN32
+ 	struct _stat buf;
+ 	if( _wstat( FS_PathToWideChar( path ), &buf ) < 0 )
+@@ -292,6 +490,9 @@ Look for a existing folder
+ */
+ qboolean FS_SysFolderExists( const char *path )
+ {
++#if XASH_SYMBIAN
++	return E7Stat_Kind( path ) == 2;
++#endif
+ #if XASH_WIN32
+ 	struct _stat buf;
+ 	if( _wstat( FS_PathToWideChar( path ), &buf ) < 0 )
+@@ -313,6 +514,9 @@ Check if filesystem entry exists at all, don't mind the type
+ */
+ qboolean FS_SysFileOrFolderExists( const char *path )
+ {
++#if XASH_SYMBIAN
++	return E7Stat_Kind( path ) >= 0;
++#endif
+ #if XASH_WIN32
+ 	struct _stat buf;
+ 	return _wstat( FS_PathToWideChar( path ), &buf ) >= 0;
+@@ -398,6 +602,10 @@ file_t *FS_SysOpen( const char *filepath, const char *mode )
+ #else // !XASH_WIN32
+ 		fd = open( filepath, mod | opt, 0666 );
+ #endif // !XASH_WIN32
++#if XASH_SYMBIAN
++		if( mod != O_RDONLY || ( opt & ( O_CREAT | O_TRUNC )))
++			E7Stat_Forget( filepath );
++#endif
+ 	}
+ 
+ 	if( fd < 0 )
+diff --git a/ref/gl/gl2_shim/gl2_shim.c b/ref/gl/gl2_shim/gl2_shim.c
+index 91541c9..01ccf1d 100644
+--- a/ref/gl/gl2_shim/gl2_shim.c
++++ b/ref/gl/gl2_shim/gl2_shim.c
+@@ -31,6 +31,7 @@ Limitations:
+ 7. Textures internalformat ignored except of removing alpha from RGB textures
+ */
+ 
++#include <sys/time.h>
+ #include "gl_local.h"
+ #if !XASH_GL_STATIC
+ #include "gl2_shim.h"
+@@ -133,6 +134,13 @@ static struct
+ } gl2wrap_state;
+ 
+ //#define QUAD_BATCH
++#if XASH_SYMBIAN && XASH_GLES
++// Nokia E7: consecutive quads (HUD, touch buttons, console and menu text)
++// that share all state go to the driver as one draw. Every state change
++// flushes the batch first (E7_BFLUSH, the E7F_ state filter).
++#define QUAD_BATCH 1
++#define E7_BATCH 1
++#endif
+ 
+ #ifdef QUAD_BATCH
+ static struct
+@@ -140,7 +148,12 @@ static struct
+ 	unsigned int texture;
+ 	unsigned int flags;
+ 	GLboolean active;
++	GLboolean in_begin; // inside a Begin..End that continues the batch
+ } gl2wrap_quad;
++static void GL2_FlushPrims( void );
++#define E7_BFLUSH() do { if( gl2wrap_quad.active ) GL2_FlushPrims(); } while( 0 )
++#else
++#define E7_BFLUSH() do { } while( 0 )
+ #endif
+ 
+ static const int gl2wrap_attr_size[GL2_ATTR_MAX] = { 3, 4, 2, 2 };
+@@ -175,8 +188,7 @@ static void (APIENTRY *rpglBindBufferARB)( GLenum buf, GLuint obj );
+ 
+ static void GL2_FreeArrays( void );
+ 
+-#ifdef QUAD_BATCH
+-static void GL2_FlushPrims( void );
++#if defined( QUAD_BATCH ) && !defined( E7_BATCH )
+ static void (APIENTRY *rpglBindTexture)( GLenum tex, GLuint obj );
+ static void APIENTRY GL2_BindTexture( GLenum tex, GLuint obj )
+ {
+@@ -815,9 +827,13 @@ static void APIENTRY GL2_Begin( GLenum prim )
+ 		if( gl2wrap_quad.flags != flags || prim != GL_QUADS )
+ 			GL2_FlushPrims();
+ 		else if( gl2wrap_quad.flags == flags && prim == GL_QUADS )
++		{
++			gl2wrap_quad.in_begin = true;
+ 			return;
++		}
+ 	}
+ 	gl2wrap_quad.active = false;
++	gl2wrap_quad.in_begin = false;
+ #endif
+ 	gl2wrap.prim = prim;
+ 	gl2wrap.begin = gl2wrap.end;
+@@ -868,7 +884,33 @@ static void GL2_UpdateIncrementalBuffer( gl2wrap_prog_t *prog, int count )
+ 	}
+ }
+ 
++#if XASH_SYMBIAN
++// Nokia E7: CPU time spent handing draws to the GL driver, per frame in the
++// perf log (slot 7 of the engine's counters, sys_con.c)
++extern unsigned long long e7_t[], e7_now_us( void );
++extern unsigned e7_n[];
++#define E7_DRAW_BEGIN const unsigned long long e7d0 = e7_now_us();
++#define E7_DRAW_END e7_t[7] += e7_now_us() - e7d0; e7_n[7]++;
++#else
++#define E7_DRAW_BEGIN
++#define E7_DRAW_END
++#endif
++
++static void GL2_FlushPrims_inner( void );
+ static void GL2_FlushPrims( void )
++{
++	E7_DRAW_BEGIN
++#ifdef QUAD_BATCH
++	// the flush itself sets GL state: the batch is closed first, so the
++	// state wrappers' E7_BFLUSH does not flush again (endless recursion)
++	gl2wrap_quad.active = 0;
++	gl2wrap_quad.in_begin = 0;
++#endif
++	GL2_FlushPrims_inner();
++	E7_DRAW_END
++}
++
++static void GL2_FlushPrims_inner( void )
+ {
+ 	int startindex = 0;
+ 	GLuint flags = gl2wrap.cur_flags;
+@@ -1019,6 +1061,7 @@ static void APIENTRY GL2_End( void )
+ 			SetBits( flags, BIT( GL2_FLAG_FOG ));*/
+ 		gl2wrap_quad.flags = flags;
+ 		gl2wrap_quad.active = 1;
++		gl2wrap_quad.in_begin = 0;
+ 		return;
+ 	}
+ #endif
+@@ -1026,9 +1069,143 @@ static void APIENTRY GL2_End( void )
+ }
+ 
+ static void (APIENTRY *rpglTexImage2D)( GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const GLvoid *pixels );
++#if XASH_GLES
++/*
++ * 16-bit textures (OpenGL ES 2.0, for the Nokia E7's VideoCore III): RGBA8
++ * world textures and lightmaps ran it out of texture memory (c0a0: 698
++ * GL_OUT_OF_MEMORY uploads). Textures the engine asks for as RGB/RGB5/RGB8
++ * become RGB565, RGBA/RGBA4/RGBA8 ones RGBA4444, at half the memory and
++ * texel bandwidth. Partial updates (lightmaps) must use the texture's own
++ * type, so the bound texture per unit and each texture's kind are tracked.
++ */
++#ifndef GL_UNSIGNED_SHORT_4_4_4_4
++#define GL_UNSIGNED_SHORT_4_4_4_4 0x8033
++#endif
++#define GL2_TEX16_MAX 8192
++enum { TEX16_NONE = 0, TEX16_565, TEX16_4444 };
++static byte gl2_tex16_kind[GL2_TEX16_MAX];
++static GLuint gl2_tex16_bound[8];
++static GLuint gl2_tex16_unit;
++static size_t gl2_tex16_bytes[3]; // uploaded at level 0..n: 32-bit kept, 565, 4444
++// texture memory alive on the GPU (bytes per texture id, all levels): the
++// renderer shrinks new map/model textures harder as it fills (gl_image.c)
++static unsigned gl2_tex_live[GL2_TEX16_MAX];
++static size_t gl2_tex_live_total;
++static void (APIENTRY *rpglDeleteTextures16)( GLsizei n, const GLuint *textures );
++static void APIENTRY GL2_DeleteTextures16( GLsizei n, const GLuint *textures )
++{
++	for( GLsizei i = 0; i < n; i++ )
++	{
++		if( textures[i] < GL2_TEX16_MAX )
++		{
++			gl2_tex_live_total -= gl2_tex_live[textures[i]];
++			gl2_tex_live[textures[i]] = 0;
++			gl2_tex16_kind[textures[i]] = TEX16_NONE;
++		}
++	}
++	rpglDeleteTextures16( n, textures );
++}
++size_t GL2_TexLiveBytes( void ) { return gl2_tex_live_total; }
++unsigned GL2_TexBytesOf( unsigned texnum ) { return texnum < GL2_TEX16_MAX ? gl2_tex_live[texnum] : 0; }
++
++static void (APIENTRY *rpglBindTexture16)( GLenum target, GLuint texture );
++static void (APIENTRY *rpglActiveTexture16)( GLenum unit );
++
++static void APIENTRY GL2_BindTexture16( GLenum target, GLuint texture )
++{
++	if( target == GL_TEXTURE_2D && gl2_tex16_unit < 8 )
++		gl2_tex16_bound[gl2_tex16_unit] = texture;
++	rpglBindTexture16( target, texture );
++}
++
++static void APIENTRY GL2_ActiveTexture16( GLenum unit )
++{
++	gl2_tex16_unit = unit - GL_TEXTURE0_ARB;
++	rpglActiveTexture16( unit );
++}
++
++static int GL2_Tex16BoundKind( void )
++{
++	const GLuint t = gl2_tex16_unit < 8 ? gl2_tex16_bound[gl2_tex16_unit] : 0;
++	return t < GL2_TEX16_MAX ? gl2_tex16_kind[t] : TEX16_NONE;
++}
++
++static void GL2_Tex16SetBoundKind( int kind )
++{
++	const GLuint t = gl2_tex16_unit < 8 ? gl2_tex16_bound[gl2_tex16_unit] : 0;
++	if( t < GL2_TEX16_MAX )
++		gl2_tex16_kind[t] = kind;
++}
++
++// RGB(A) bytes -> a malloc'd 16-bit copy (rows packed: UNPACK_ALIGNMENT 1 or 2)
++static void *GL2_To16( const void *pixels, GLsizei width, GLsizei height, GLenum format, int kind )
++{
++	const int bpp = format == GL_RGBA ? 4 : 3, n = width * height;
++	const byte *in = pixels;
++	unsigned short *out = (unsigned short *)malloc( n * 2 );
++
++	if( !out ) return NULL;
++	if( kind == TEX16_565 )
++	{
++		for( int i = 0; i < n; i++, in += bpp )
++			out[i] = ( in[0] >> 3 ) << 11 | ( in[1] >> 2 ) << 5 | ( in[2] >> 3 );
++	}
++	else
++	{
++		for( int i = 0; i < n; i++, in += bpp )
++			out[i] = ( in[0] >> 4 ) << 12 | ( in[1] >> 4 ) << 8 | ( in[2] >> 4 ) << 4 | ( bpp == 4 ? in[3] >> 4 : 15 );
++	}
++	return out;
++}
++
++void GL2_Tex16Stats( size_t *kept32, size_t *rgb565, size_t *rgba4444 )
++{
++	*kept32 = gl2_tex16_bytes[0]; *rgb565 = gl2_tex16_bytes[1]; *rgba4444 = gl2_tex16_bytes[2];
++}
++
++// BGR(A) bytes -> a malloc'd RGB(A) copy
++static void *GL2_SwizzleBGR( const void *pixels, GLsizei width, GLsizei height, GLenum format )
++{
++	const int bpp = format == GL_BGRA ? 4 : 3;
++	const int size = width * height * bpp;
++	const unsigned char *in = pixels;
++	unsigned char *out = (unsigned char *)malloc( size );
++
++	if( !in )
++	{
++		free( out );
++		return NULL;
++	}
++	for( int i = 0; i < size; i += bpp )
++	{
++		out[i + 0] = in[i + 2];
++		out[i + 1] = in[i + 1];
++		out[i + 2] = in[i + 0];
++		if( bpp == 4 )
++			out[i + 3] = in[i + 3];
++	}
++	return out;
++}
++#endif
++
+ static void APIENTRY GL2_TexImage2D( GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const GLvoid *pixels )
+ {
++	E7_BFLUSH();
+ 	void *data = (void *)pixels;
++#if XASH_GLES
++	int kind16 = TEX16_NONE;
++	if( target == GL_TEXTURE_2D && type == GL_UNSIGNED_BYTE
++		&& ( format == GL_RGBA || format == GL_RGB || format == GL_BGRA || format == GL_BGR ))
++	{
++		// every 8-bit RGB(A) upload: no alpha wanted -> 565, else 4444
++		// (LUMINANCE8_ALPHA8 / INTENSITY8 fonts, HUD and sprites included)
++		if( format == GL_RGB || format == GL_BGR || internalformat == GL_RGB || internalformat == GL_RGB5
++			|| internalformat == GL_RGB8 || internalformat == 3 || internalformat == GL_LUMINANCE
++			|| internalformat == GL_LUMINANCE8 || internalformat == GL_LUMINANCE4 )
++			kind16 = TEX16_565;
++		else kind16 = TEX16_4444;
++	}
++#endif
+ 	if( pixels && format == GL_RGBA && (
+ 		internalformat == GL_RGB ||
+ 		internalformat == GL_RGB8 ||
+@@ -1052,18 +1229,122 @@ static void APIENTRY GL2_TexImage2D( GLenum target, GLint level, GLint internalf
+ 	}
+ 	if( internalformat == GL_LUMINANCE8_ALPHA8 || internalformat == GL_RGB || internalformat == GL_RGB8 || internalformat == GL_RGB5 )
+ 		internalformat = GL_RGBA;
++#if XASH_GLES
++	// OpenGL ES 2.0 takes no sized or desktop-only internal formats
++	// (GL_RGBA4, GL_LUMINANCE8, GL_INTENSITY8...): the internal format must be
++	// the data's format, and BGR(A) data isn't accepted either
++	if( format == GL_BGRA || format == GL_BGR )
++	{
++		void *rgb = GL2_SwizzleBGR( data, width, height, format );
++		if( data != pixels )
++			free( data );
++		data = rgb;
++		format = format == GL_BGRA ? GL_RGBA : GL_RGB;
++	}
++	if( format != GL_DEPTH_COMPONENT )
++		internalformat = format;
++	if( target == GL_TEXTURE_2D && level == 0 )
++		GL2_Tex16SetBoundKind( kind16 );
++	if( kind16 != TEX16_NONE )
++	{
++		void *d16 = data ? GL2_To16( data, width, height, format, kind16 ) : NULL;
++		if( data && d16 )
++		{
++			if( data != pixels )
++				free( data );
++			data = d16;
++		}
++		else if( data ) // out of memory: upload as is, 32-bit
++			kind16 = TEX16_NONE;
++		if( kind16 != TEX16_NONE )
++		{
++			format = internalformat = kind16 == TEX16_565 ? GL_RGB : GL_RGBA;
++			type = kind16 == TEX16_565 ? GL_UNSIGNED_SHORT_5_6_5 : GL_UNSIGNED_SHORT_4_4_4_4;
++		}
++		if( level == 0 && target == GL_TEXTURE_2D )
++			GL2_Tex16SetBoundKind( kind16 );
++	}
++	gl2_tex16_bytes[kind16] += (size_t)width * height * ( kind16 == TEX16_NONE ? 4 : 2 );
++	if( target == GL_TEXTURE_2D )
++	{
++		const GLuint t = gl2_tex16_unit < 8 ? gl2_tex16_bound[gl2_tex16_unit] : 0;
++		if( t < GL2_TEX16_MAX )
++		{
++			const unsigned bpp = kind16 != TEX16_NONE ? 2 : format == GL_RGBA ? 4 : format == GL_RGB ? 3
++				: format == GL_LUMINANCE_ALPHA ? 2 : 1;
++			if( level == 0 )
++			{
++				gl2_tex_live_total -= gl2_tex_live[t];
++				gl2_tex_live[t] = 0;
++			}
++			gl2_tex_live[t] += (unsigned)width * height * bpp;
++			gl2_tex_live_total += (unsigned)width * height * bpp;
++		}
++	}
++#endif
++#if XASH_SYMBIAN
++	{
++		extern unsigned long long e7_t[], e7_now_us( void );
++		extern unsigned e7_n[];
++		const unsigned long long t0 = e7_now_us();
++		rpglTexImage2D( target, level, internalformat, width, height, border, format, type, data );
++		e7_t[3] += e7_now_us() - t0;
++		e7_n[3]++;
++	}
++#else
+ 	rpglTexImage2D( target, level, internalformat, width, height, border, format, type, data );
++#endif
+ 	if( data != pixels )
+ 		free( data );
+ }
+ 
++#if XASH_GLES
++static void (APIENTRY *rpglTexSubImage2D)( GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *pixels );
++static void APIENTRY GL2_TexSubImage2D( GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *pixels )
++{
++	E7_BFLUSH();
++	void *rgb = NULL;
++	const int kind16 = target == GL_TEXTURE_2D ? GL2_Tex16BoundKind() : TEX16_NONE;
++
++	if( pixels && ( format == GL_BGRA || format == GL_BGR ))
++	{
++		rgb = GL2_SwizzleBGR( pixels, width, height, format );
++		pixels = rgb;
++		format = format == GL_BGRA ? GL_RGBA : GL_RGB;
++	}
++	if( pixels && kind16 != TEX16_NONE && type == GL_UNSIGNED_BYTE && ( format == GL_RGBA || format == GL_RGB ))
++	{
++		void *d16 = GL2_To16( pixels, width, height, format, kind16 );
++		if( d16 )
++		{
++			rpglTexSubImage2D( target, level, xoffset, yoffset, width, height, kind16 == TEX16_565 ? GL_RGB : GL_RGBA,
++				kind16 == TEX16_565 ? GL_UNSIGNED_SHORT_5_6_5 : GL_UNSIGNED_SHORT_4_4_4_4, d16 );
++			free( d16 );
++			free( rgb );
++			return;
++		}
++	}
++	rpglTexSubImage2D( target, level, xoffset, yoffset, width, height, format, type, pixels );
++	free( rgb );
++}
++#endif
++
+ static void (APIENTRY *rpglTexParameteri)( GLenum target, GLenum pname, GLint param );
+ static void APIENTRY GL2_TexParameteri( GLenum target, GLenum pname, GLint param )
+ {
++	E7_BFLUSH();
+ 	if( pname == GL_TEXTURE_BORDER_COLOR )
+ 	{
+ 		return; // not supported by opengl es
+ 	}
++#if XASH_GLES
++	// neither in ES 2.0: 3D/shadow texture state and depth texture mode
++	if( pname == GL_TEXTURE_WRAP_R || pname == GL_TEXTURE_COMPARE_MODE_ARB || pname == GL_TEXTURE_COMPARE_FUNC_ARB
++		|| pname == GL_DEPTH_TEXTURE_MODE_ARB )
++		return;
++	if(( pname == GL_TEXTURE_WRAP_S || pname == GL_TEXTURE_WRAP_T ) && param == GL_CLAMP_TO_BORDER )
++		param = GL_CLAMP_TO_EDGE;
++#endif
+ 	if(( pname == GL_TEXTURE_WRAP_S ||
+ 		pname == GL_TEXTURE_WRAP_T ) &&
+ 		param == GL_CLAMP )
+@@ -1105,8 +1386,10 @@ static void APIENTRY GL2_Vertex3f( GLfloat x, GLfloat y, GLfloat z )
+ 	{
+ 		if( !( ( gl2wrap.end - gl2wrap.begin ) % 4 ) && gl2wrap.end > ( GL2_MAX_VERTS - 4 ) )
+ 		{
++			const GLuint flags = gl2wrap.cur_flags;
+ 			GL2_FlushPrims();
+ 			GL2_Begin( GL_QUADS );
++			gl2wrap.cur_flags |= flags; // keep the colour/texcoord attributes
+ 		}
+ 	}
+ 	else if( gl2wrap.end - gl2wrap.begin >= MAX_BEGINEND_VERTS )
+@@ -1134,7 +1417,29 @@ static void APIENTRY GL2_Color4f( GLfloat r, GLfloat g, GLfloat b, GLfloat a )
+ 	if( gl2wrap_quad.active )
+ 	{
+ 		if( !( gl2wrap.color[0] == r && gl2wrap.color[1] == g && gl2wrap.color[2] == b && gl2wrap.color[3] == a ))
+-			GL2_FlushPrims();
++		{
++			const GLboolean in_begin = gl2wrap_quad.in_begin;
++			const GLuint flags = gl2wrap_quad.flags;
++			const GLint done = gl2wrap.end - gl2wrap.begin;
++
++			// the quads of the batch end on the last whole quad; the
++			// vertices of an open Begin..End stay for the restarted prim
++			if( in_begin && done % 4 )
++			{
++				const GLint keep = done % 4;
++				gl2wrap.end -= keep;
++				GL2_FlushPrims();
++				gl2wrap.end += keep;
++			}
++			else
++				GL2_FlushPrims();
++			if( in_begin )
++			{
++				gl2wrap.prim = GL_QUADS;
++				gl2wrap.cur_flags = flags;
++				gl2wrap_quad.in_begin = 0;
++			}
++		}
+ 	}
+ #endif
+ 	gl2wrap.color[0] = r;
+@@ -1199,6 +1504,7 @@ static void APIENTRY GL2_MultiTexCoord2f( GLenum tex, GLfloat u, GLfloat v )
+ 
+ static void APIENTRY GL2_AlphaFunc( GLenum mode, GLfloat ref )
+ {
++	E7_BFLUSH();
+ 	gl2wrap.alpharef = ref;
+ 	gl2wrap.uchanged = GL_TRUE;
+ 	// mode is always GL_GREATER
+@@ -1206,6 +1512,7 @@ static void APIENTRY GL2_AlphaFunc( GLenum mode, GLfloat ref )
+ 
+ static void APIENTRY GL2_Fogf( GLenum param, GLfloat val )
+ {
++	E7_BFLUSH();
+ 	if( param == GL_FOG_DENSITY )
+ 	{
+ 		gl2wrap.fog[3] = val;
+@@ -1215,6 +1522,7 @@ static void APIENTRY GL2_Fogf( GLenum param, GLfloat val )
+ 
+ static void APIENTRY GL2_Fogfv( GLenum param, const GLfloat *val )
+ {
++	E7_BFLUSH();
+ 	if( param == GL_FOG_COLOR )
+ 	{
+ 		gl2wrap.fog[0] = val[0];
+@@ -1226,6 +1534,11 @@ static void APIENTRY GL2_Fogfv( GLenum param, const GLfloat *val )
+ 
+ static qboolean GL2_SkipEnable( GLenum e )
+ {
++#if XASH_GLES
++	// ES 2.0 can't switch multisampling: a multisampled surface always is
++	if( e == GL_MULTISAMPLE_ARB )
++		return true;
++#endif
+ 	return e == GL_TEXTURE_2D || e == GL_TEXTURE_1D;
+ }
+ 
+@@ -1242,6 +1555,7 @@ static qboolean GL2_CatchEnable( GLenum e, qboolean enable )
+ 
+ static void APIENTRY GL2_Enable( GLenum e )
+ {
++	E7_BFLUSH();
+ 	if( !GL2_SkipEnable( e ) && !GL2_CatchEnable( e, true ))
+ 		rpglEnable( e );
+ }
+@@ -1249,6 +1563,7 @@ static void APIENTRY GL2_Enable( GLenum e )
+ 
+ static void APIENTRY GL2_Disable( GLenum e )
+ {
++	E7_BFLUSH();
+ 	if( !GL2_SkipEnable( e ) && !GL2_CatchEnable( e, false ))
+ 		rpglDisable( e );
+ }
+@@ -1285,6 +1600,7 @@ static void APIENTRY GL2_MatrixMode( GLenum m )
+ 
+ static void APIENTRY GL2_LoadIdentity( void )
+ {
++	E7_BFLUSH();
+ 	float *m = (float *)gl2wrap_matrix.current;
+ 	m[1]  = m[2]  = m[3]  = m[4]  = 0.0f;
+ 	m[6]  = m[7]  = m[8]  = m[9]  = 0.0f;
+@@ -1295,6 +1611,7 @@ static void APIENTRY GL2_LoadIdentity( void )
+ 
+ static void APIENTRY GL2_Ortho( double l, double r, double b, double t, double n, double f )
+ {
++	E7_BFLUSH();
+ 	GLfloat m0  = 2 / ( r - l );
+ 	GLfloat m5  = 2 / ( t - b );
+ 	GLfloat m10 = - 2 / ( f - n );
+@@ -1355,6 +1672,7 @@ static void GL2_UpdateMVP( gl2wrap_prog_t *prog )
+ 
+ static void APIENTRY GL2_LoadMatrixf( const GLfloat *m )
+ {
++	E7_BFLUSH();
+ 	memcpy( gl2wrap_matrix.current, m, 16 * sizeof( float ));
+ 	gl2wrap_matrix.update = 0xFFFFFFFFFFFFFFFF;
+ }
+@@ -1383,6 +1701,7 @@ static void APIENTRY GL2_GetFloatv( GLenum pname, GLfloat *params )
+ static void ( APIENTRY *_pglDepthRangef)( GLfloat zFar, GLfloat zNear );
+ static void APIENTRY GL2_DepthRange( GLdouble zFar, GLdouble zNear )
+ {
++	E7_BFLUSH();
+ 	_pglDepthRangef( zFar, zNear );
+ }
+ #endif
+@@ -1414,6 +1733,34 @@ static struct
+ 	GLuint vao_dynamic;
+ } gl2wrap_arrays;
+ 
++/*
++Client-array rebase (GLES2 has no DrawRangeElements): a range draw from
++client memory makes the driver copy every vertex from index 0 to the
++highest one. Studio models draw each mesh out of one array that keeps
++growing through the model, so the E7's driver copied all the earlier
++meshes again for every mesh (0.4 ms a draw, 60+ ms a frame with a few
++scientists in view). GL2_DrawRangeElements moves the pointers to the
++range start and rebases the indices, so a draw copies only its own range.
++*/
++static GLuint gl2_rebase;       // first vertex of the current range draw
++static GLuint gl2_element_vbo;  // bound GL_ELEMENT_ARRAY_BUFFER
++
++static const void *GL2_RebasedPointer( const gl2wrap_arraypointer_t *p )
++{
++	GLsizei stride = p->stride;
++
++	if( !gl2_rebase || p->vbo )
++		return p->userptr;
++	if( !stride )
++	{
++		int bytes = 4;
++		if( p->type == GL_UNSIGNED_BYTE || p->type == GL_BYTE ) bytes = 1;
++		else if( p->type == GL_UNSIGNED_SHORT || p->type == GL_SHORT ) bytes = 2;
++		stride = p->size * bytes;
++	}
++	return (const char *)p->userptr + (size_t)gl2_rebase * stride;
++}
++
+ static void GL2_SetPointer( int idx, GLint size, GLenum type, GLsizei stride, const GLvoid *pointer )
+ {
+ 	gl2wrap_arrays.ptr[idx].size = size;
+@@ -1682,7 +2029,7 @@ static void GL2_SetupArrays( GLuint start, GLuint end )
+ 			else
+ 			{
+ 				rpglBindBufferARB( GL_ARRAY_BUFFER_ARB, gl2wrap_arrays.ptr[i].vbo );
+-				pglVertexAttribPointerARB( prog->attridx[i], gl2wrap_arrays.ptr[i].size, gl2wrap_arrays.ptr[i].type, i == GL2_ATTR_COLOR, gl2wrap_arrays.ptr[i].stride, gl2wrap_arrays.ptr[i].userptr );
++				pglVertexAttribPointerARB( prog->attridx[i], gl2wrap_arrays.ptr[i].size, gl2wrap_arrays.ptr[i].type, i == GL2_ATTR_COLOR, gl2wrap_arrays.ptr[i].stride, GL2_RebasedPointer( &gl2wrap_arrays.ptr[i] ));
+ 			}
+ 			/*
+ 			if( i == GL2_ATTR_TEXCOORD0 )
+@@ -1702,17 +2049,45 @@ static void GL2_SetupArrays( GLuint start, GLuint end )
+ 
+ static void APIENTRY GL2_DrawElements( GLenum mode, GLsizei count, GLenum type, const GLvoid *indices )
+ {
++	E7_BFLUSH();
++	E7_DRAW_BEGIN
+ 	GL2_SetupArrays( 0, 0 );
+ 	rpglDrawElements( mode, count, type, indices );
++	E7_DRAW_END
+ }
+ 
+ static void APIENTRY GL2_DrawRangeElements( GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const GLvoid *indices )
+ {
++	E7_BFLUSH();
++	E7_DRAW_BEGIN
++	if( !rpglDrawRangeElements && start > 0 && !gl2_element_vbo && type == GL_UNSIGNED_SHORT
++		&& !gl2wrap_config.vao_mandatory && count > 0 && count <= 65536 )
++	{
++		static unsigned short rebased[65536];
++		const unsigned short *in = (const unsigned short *)indices;
++		qboolean client = true;
++
++		for( int i = 0; i < GL2_ATTR_MAX; i++ )
++			if( FBitSet( gl2wrap_arrays.flags, BIT( i )) && gl2wrap_arrays.ptr[i].vbo )
++				client = false;
++		if( client )
++		{
++			for( int i = 0; i < count; i++ )
++				rebased[i] = in[i] - start;
++			gl2_rebase = start;
++			GL2_SetupArrays( 0, end - start );
++			gl2_rebase = 0;
++			rpglDrawElements( mode, count, type, rebased );
++			E7_DRAW_END
++			return;
++		}
++	}
+ 	GL2_SetupArrays( start, end );
+ 	if( rpglDrawRangeElements )
+ 		rpglDrawRangeElements( mode, start, end, count, type, indices );
+ 	else
+ 		rpglDrawElements( mode, count, type, indices );
++	E7_DRAW_END
+ }
+ 
+ static void APIENTRY GL2_DrawArrays( GLenum mode, GLint first, GLsizei count )
+@@ -1721,14 +2096,19 @@ static void APIENTRY GL2_DrawArrays( GLenum mode, GLint first, GLsizei count )
+ 		return;
+ 
+ 	// vertices referenced are [first, first + count - 1], and first may be nonzero
++	E7_BFLUSH();
++	E7_DRAW_BEGIN
+ 	GL2_SetupArrays( 0, first + count - 1 );
+ 	rpglDrawArrays( mode, first, count );
++	E7_DRAW_END
+ }
+ 
+ static void APIENTRY GL2_BindBufferARB( GLenum buf, GLuint obj )
+ {
+ 	if( buf == GL_ARRAY_BUFFER_ARB )
+ 		gl2wrap_state.vbo = obj;
++	else if( buf == GL_ELEMENT_ARRAY_BUFFER_ARB )
++		gl2_element_vbo = obj;
+ 	rpglBindBufferARB( buf, obj );
+ }
+ 
+@@ -1746,6 +2126,269 @@ static void APIENTRY GL2_ClientActiveTextureARB( GLenum tex )
+ 	//pglActiveTextureARB( tex );
+ }
+ 
++
++#if XASH_SYMBIAN && XASH_GLES
++/*
++Nokia E7: redundant GL state filter. The renderer and this shim set the
++whole vertex/buffer state for every draw (about 13 GL calls a draw, 1000+
++a frame), and each call into the E7's GLES driver costs CPU. Calls that
++would not change the GL state are dropped here.
++*/
++#define E7F_ATTRS 8
++#define E7F_UNKNOWN 0xFFFFFFFFu
++static struct
++{
++	GLuint array_buf, element_buf;
++	unsigned attr_known, attr_on;    // bit masks
++	struct { GLint size; GLenum type; GLboolean norm; GLsizei stride; const void *ptr; GLuint buf; int valid; } ptr[E7F_ATTRS];
++	GLuint tex[8];
++	GLenum unit;
++	GLboolean depthmask; int depthmask_valid;
++	GLenum blend_s, blend_d; int blend_valid;
++	unsigned caps_known, caps_on;
++} e7f;
++
++static void (APIENTRY *e7f_BindBuffer)( GLenum, GLuint );
++static void (APIENTRY *e7f_DeleteBuffers)( GLsizei, const GLuint * );
++static void (APIENTRY *e7f_EnableAttr)( GLuint );
++static void (APIENTRY *e7f_DisableAttr)( GLuint );
++static void (APIENTRY *e7f_AttrPointer)( GLuint, GLint, GLenum, GLboolean, GLsizei, const void * );
++static void (APIENTRY *e7f_BindTexture)( GLenum, GLuint );
++static void (APIENTRY *e7f_ActiveTexture)( GLenum );
++static void (APIENTRY *e7f_DeleteTextures)( GLsizei, const GLuint * );
++static void (APIENTRY *e7f_Enable)( GLenum );
++static void (APIENTRY *e7f_Disable)( GLenum );
++static void (APIENTRY *e7f_DepthMask)( GLboolean );
++static void (APIENTRY *e7f_BlendFunc)( GLenum, GLenum );
++
++static void E7F_Reset( void )
++{
++	memset( &e7f, 0, sizeof( e7f ));
++	e7f.array_buf = e7f.element_buf = E7F_UNKNOWN;
++	for( int i = 0; i < 8; i++ )
++		e7f.tex[i] = E7F_UNKNOWN;
++	e7f.unit = E7F_UNKNOWN;
++}
++
++static void APIENTRY E7F_BindBuffer( GLenum target, GLuint obj )
++{
++	GLuint *cur = target == GL_ARRAY_BUFFER_ARB ? &e7f.array_buf : target == GL_ELEMENT_ARRAY_BUFFER_ARB ? &e7f.element_buf : NULL;
++	if( cur && *cur == obj )
++		return;
++	if( cur ) *cur = obj;
++	E7_BFLUSH();
++	e7f_BindBuffer( target, obj );
++}
++
++static void APIENTRY E7F_DeleteBuffers( GLsizei n, const GLuint *ids )
++{
++	// a deleted buffer that is bound becomes 0, and attribute pointers
++	// into it are gone: forget all of it
++	e7f.array_buf = e7f.element_buf = E7F_UNKNOWN;
++	for( int i = 0; i < E7F_ATTRS; i++ )
++		e7f.ptr[i].valid = 0;
++	E7_BFLUSH();
++	e7f_DeleteBuffers( n, ids );
++}
++
++static void APIENTRY E7F_EnableAttr( GLuint i )
++{
++	if( i < E7F_ATTRS )
++	{
++		if(( e7f.attr_known & ( 1u << i )) && ( e7f.attr_on & ( 1u << i )))
++			return;
++		e7f.attr_known |= 1u << i;
++		e7f.attr_on |= 1u << i;
++	}
++	E7_BFLUSH();
++	e7f_EnableAttr( i );
++}
++
++static void APIENTRY E7F_DisableAttr( GLuint i )
++{
++	if( i < E7F_ATTRS )
++	{
++		if(( e7f.attr_known & ( 1u << i )) && !( e7f.attr_on & ( 1u << i )))
++			return;
++		e7f.attr_known |= 1u << i;
++		e7f.attr_on &= ~( 1u << i );
++	}
++	E7_BFLUSH();
++	e7f_DisableAttr( i );
++}
++
++static void APIENTRY E7F_AttrPointer( GLuint i, GLint size, GLenum type, GLboolean norm, GLsizei stride, const void *ptr )
++{
++	if( i < E7F_ATTRS && e7f.array_buf != E7F_UNKNOWN )
++	{
++		if( e7f.ptr[i].valid && e7f.ptr[i].size == size && e7f.ptr[i].type == type && e7f.ptr[i].norm == norm
++			&& e7f.ptr[i].stride == stride && e7f.ptr[i].ptr == ptr && e7f.ptr[i].buf == e7f.array_buf
++			&& e7f.array_buf != 0 ) // client memory may hold new data: always pass those
++			return;
++		e7f.ptr[i].size = size; e7f.ptr[i].type = type; e7f.ptr[i].norm = norm;
++		e7f.ptr[i].stride = stride; e7f.ptr[i].ptr = ptr; e7f.ptr[i].buf = e7f.array_buf;
++		e7f.ptr[i].valid = 1;
++	}
++	else if( i < E7F_ATTRS )
++		e7f.ptr[i].valid = 0;
++	E7_BFLUSH();
++	e7f_AttrPointer( i, size, type, norm, stride, ptr );
++}
++
++static void APIENTRY E7F_ActiveTexture( GLenum unit )
++{
++	if( e7f.unit == unit )
++		return;
++	e7f.unit = unit;
++	E7_BFLUSH();
++	e7f_ActiveTexture( unit );
++}
++
++static void APIENTRY E7F_BindTexture( GLenum target, GLuint tex )
++{
++	const GLuint u = e7f.unit - GL_TEXTURE0_ARB;
++	if( target == GL_TEXTURE_2D && e7f.unit != E7F_UNKNOWN && u < 8 )
++	{
++		if( e7f.tex[u] == tex )
++			return;
++		e7f.tex[u] = tex;
++	}
++	else if( target == GL_TEXTURE_2D )
++	{
++		for( int i = 0; i < 8; i++ )
++			e7f.tex[i] = E7F_UNKNOWN;
++	}
++	E7_BFLUSH();
++	e7f_BindTexture( target, tex );
++}
++
++static void APIENTRY E7F_DeleteTextures( GLsizei n, const GLuint *ids )
++{
++	for( int i = 0; i < 8; i++ )
++		e7f.tex[i] = E7F_UNKNOWN;
++	E7_BFLUSH();
++	e7f_DeleteTextures( n, ids );
++}
++
++static int E7F_CapBit( GLenum cap )
++{
++	switch( cap )
++	{
++	case GL_BLEND: return 1;
++	case GL_DEPTH_TEST: return 2;
++	case GL_CULL_FACE: return 4;
++	case GL_POLYGON_OFFSET_FILL: return 8;
++	case GL_SCISSOR_TEST: return 16;
++	case GL_DITHER: return 32;
++	default: return 0;
++	}
++}
++
++static void APIENTRY E7F_Enable( GLenum cap )
++{
++	const unsigned b = E7F_CapBit( cap );
++	if( b )
++	{
++		if(( e7f.caps_known & b ) && ( e7f.caps_on & b ))
++			return;
++		e7f.caps_known |= b;
++		e7f.caps_on |= b;
++	}
++	E7_BFLUSH();
++	e7f_Enable( cap );
++}
++
++static void APIENTRY E7F_Disable( GLenum cap )
++{
++	const unsigned b = E7F_CapBit( cap );
++	if( b )
++	{
++		if(( e7f.caps_known & b ) && !( e7f.caps_on & b ))
++			return;
++		e7f.caps_known |= b;
++		e7f.caps_on &= ~b;
++	}
++	E7_BFLUSH();
++	e7f_Disable( cap );
++}
++
++static void APIENTRY E7F_DepthMask( GLboolean m )
++{
++	if( e7f.depthmask_valid && e7f.depthmask == m )
++		return;
++	e7f.depthmask = m;
++	e7f.depthmask_valid = 1;
++	E7_BFLUSH();
++	e7f_DepthMask( m );
++}
++
++static void APIENTRY E7F_BlendFunc( GLenum sf, GLenum df )
++{
++	if( e7f.blend_valid && e7f.blend_s == sf && e7f.blend_d == df )
++		return;
++	e7f.blend_s = sf;
++	e7f.blend_d = df;
++	e7f.blend_valid = 1;
++	E7_BFLUSH();
++	e7f_BlendFunc( sf, df );
++}
++
++static void (APIENTRY *e7f_DepthFunc)( GLenum );
++static void (APIENTRY *e7f_CullFace)( GLenum );
++static void (APIENTRY *e7f_PolygonOffset)( GLfloat, GLfloat );
++static void (APIENTRY *e7f_Viewport)( GLint, GLint, GLsizei, GLsizei );
++static void (APIENTRY *e7f_Scissor)( GLint, GLint, GLsizei, GLsizei );
++static void (APIENTRY *e7f_ColorMask)( GLboolean, GLboolean, GLboolean, GLboolean );
++static void (APIENTRY *e7f_Clear)( GLbitfield );
++static void (APIENTRY *e7f_ReadPixels)( GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void * );
++static void (APIENTRY *e7f_Finish)( void );
++static void (APIENTRY *e7f_Flush)( void );
++static void (APIENTRY *e7f_CopyTexSubImage2D)( GLenum, GLint, GLint, GLint, GLint, GLint, GLsizei, GLsizei );
++static void APIENTRY E7F_DepthFunc( GLenum f ) { E7_BFLUSH(); e7f_DepthFunc( f ); }
++static void APIENTRY E7F_CullFace( GLenum m ) { E7_BFLUSH(); e7f_CullFace( m ); }
++static void APIENTRY E7F_PolygonOffset( GLfloat a, GLfloat b ) { E7_BFLUSH(); e7f_PolygonOffset( a, b ); }
++static void APIENTRY E7F_Viewport( GLint x, GLint y, GLsizei w, GLsizei h ) { E7_BFLUSH(); e7f_Viewport( x, y, w, h ); }
++static void APIENTRY E7F_Scissor( GLint x, GLint y, GLsizei w, GLsizei h ) { E7_BFLUSH(); e7f_Scissor( x, y, w, h ); }
++static void APIENTRY E7F_ColorMask( GLboolean r, GLboolean g, GLboolean b, GLboolean a ) { E7_BFLUSH(); e7f_ColorMask( r, g, b, a ); }
++static void APIENTRY E7F_Clear( GLbitfield m ) { E7_BFLUSH(); e7f_Clear( m ); }
++static void APIENTRY E7F_ReadPixels( GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLenum t, void *p ) { E7_BFLUSH(); e7f_ReadPixels( x, y, w, h, f, t, p ); }
++static void APIENTRY E7F_Finish( void ) { E7_BFLUSH(); e7f_Finish(); }
++static void APIENTRY E7F_Flush( void ) { E7_BFLUSH(); e7f_Flush(); }
++static void APIENTRY E7F_CopyTexSubImage2D( GLenum t, GLint l, GLint xo, GLint yo, GLint x, GLint y, GLsizei w, GLsizei h ) { E7_BFLUSH(); e7f_CopyTexSubImage2D( t, l, xo, yo, x, y, w, h ); }
++
++#define E7F_WRAP( var, saved, filter ) \
++	if( var && var != filter ) { saved = var; var = filter; }
++
++static void GL2_E7InstallFilter( void )
++{
++	E7F_Reset();
++	E7F_WRAP( rpglBindBufferARB, e7f_BindBuffer, E7F_BindBuffer )
++	E7F_WRAP( pglDeleteBuffersARB, e7f_DeleteBuffers, E7F_DeleteBuffers )
++	E7F_WRAP( pglEnableVertexAttribArrayARB, e7f_EnableAttr, E7F_EnableAttr )
++	E7F_WRAP( pglDisableVertexAttribArrayARB, e7f_DisableAttr, E7F_DisableAttr )
++	E7F_WRAP( pglVertexAttribPointerARB, e7f_AttrPointer, E7F_AttrPointer )
++	E7F_WRAP( rpglBindTexture16, e7f_BindTexture, E7F_BindTexture )
++	E7F_WRAP( rpglActiveTexture16, e7f_ActiveTexture, E7F_ActiveTexture )
++	E7F_WRAP( rpglDeleteTextures16, e7f_DeleteTextures, E7F_DeleteTextures )
++	E7F_WRAP( rpglEnable, e7f_Enable, E7F_Enable )
++	E7F_WRAP( rpglDisable, e7f_Disable, E7F_Disable )
++	E7F_WRAP( pglDepthMask, e7f_DepthMask, E7F_DepthMask )
++	E7F_WRAP( pglBlendFunc, e7f_BlendFunc, E7F_BlendFunc )
++	E7F_WRAP( pglDepthFunc, e7f_DepthFunc, E7F_DepthFunc )
++	E7F_WRAP( pglCullFace, e7f_CullFace, E7F_CullFace )
++	E7F_WRAP( pglPolygonOffset, e7f_PolygonOffset, E7F_PolygonOffset )
++	E7F_WRAP( pglViewport, e7f_Viewport, E7F_Viewport )
++	E7F_WRAP( pglScissor, e7f_Scissor, E7F_Scissor )
++	E7F_WRAP( pglColorMask, e7f_ColorMask, E7F_ColorMask )
++	E7F_WRAP( pglClear, e7f_Clear, E7F_Clear )
++	E7F_WRAP( pglReadPixels, e7f_ReadPixels, E7F_ReadPixels )
++	E7F_WRAP( pglFinish, e7f_Finish, E7F_Finish )
++	E7F_WRAP( pglFlush, e7f_Flush, E7F_Flush )
++	E7F_WRAP( pglCopyTexSubImage2D, e7f_CopyTexSubImage2D, E7F_CopyTexSubImage2D )
++	gEngfuncs.Con_Printf( "GL2_ShimInit: E7 redundant state filter on\n" );
++}
++#endif
++
+ #define GL2_OVERRIDE_PTR( name ) \
+ { \
+ 	pgl ## name = GL2_ ## name; \
+@@ -1855,6 +2498,21 @@ void GL2_ShimInstall( void )
+ 	{
+ 		GL2_OVERRIDE_PTR_B( TexImage2D )
+ 		GL2_OVERRIDE_PTR_B( TexParameteri )
++#if XASH_GLES
++		GL2_OVERRIDE_PTR_B( TexSubImage2D )
++		// 16-bit rows of odd width (small mips): the engine's pixel data is
++		// always packed, the ES default alignment is 4
++		pglPixelStorei( GL_UNPACK_ALIGNMENT, 1 );
++		rpglDeleteTextures16 = pglDeleteTextures;
++		pglDeleteTextures = GL2_DeleteTextures16;
++		rpglBindTexture16 = pglBindTexture;
++		pglBindTexture = GL2_BindTexture16;
++		if( pglActiveTextureARB )
++		{
++			rpglActiveTexture16 = pglActiveTextureARB;
++			pglActiveTextureARB = GL2_ActiveTexture16;
++		}
++#endif
+ 	}
+ #if XASH_EMSCRIPTEN
+ 	GL2_OVERRIDE_PTR( PolygonOffset )
+@@ -1870,9 +2528,13 @@ void GL2_ShimInstall( void )
+ 	GL2_OVERRIDE_PTR( ColorPointer )
+ 	GL2_OVERRIDE_PTR( TexCoordPointer )
+ 
+-#ifdef QUAD_BATCH
++#if defined( QUAD_BATCH ) && !defined( E7_BATCH )
+ 	GL2_OVERRIDE_PTR_B( BindTexture )
+ #endif
+ 	GL2_AllocArrays();
++#if XASH_SYMBIAN && XASH_GLES
++	if( glConfig.context != CONTEXT_TYPE_GL && rpglBindTexture16 )
++		GL2_E7InstallFilter();
++#endif
+ }
+ #endif
+diff --git a/ref/gl/gl_image.c b/ref/gl/gl_image.c
+index d89c089..7c26256 100644
+--- a/ref/gl/gl_image.c
++++ b/ref/gl/gl_image.c
+@@ -31,6 +31,81 @@ R_GetTexture
+ acess to array elem
+ =================
+ */
++#if XASH_SYMBIAN && XASH_GLES && !XASH_GL_STATIC
++// Nokia E7: log the largest textures on the GPU and the total per kind,
++// to see what fills the VideoCore III's texture memory
++void GL_LogTextureMemory( void )
++{
++	unsigned GL2_TexBytesOf( unsigned texnum );
++	enum { TOP = 25 };
++	uint top[TOP] = { 0 }, ntop = 0;
++	size_t world = 0, models = 0, sprites = 0, hud = 0, decals = 0, light = 0, other = 0;
++
++	if( !gEngfuncs.Sys_CheckParm( "-log" )) // diagnostics only with E:\halflife\log
++		return;
++
++	for( uint i = 1; i < gl_numTextures; i++ )
++	{
++		const gl_texture_t *t = &gl_textures[i];
++		const unsigned b = t->texnum ? GL2_TexBytesOf( t->texnum ) : 0;
++		const size_t len = Q_strlen( t->name );
++		const char *ext = len > 4 ? t->name + len - 4 : "";
++		uint j;
++
++		if( !b )
++			continue;
++		if( FBitSet( t->flags, TF_ATLAS_PAGE ) || !Q_strncmp( t->name, "*lightmap", 9 )) light += b;
++		else if( t->name[0] == '{' ) decals += b;
++		else if( !Q_strnicmp( t->name, "#HUD/", 5 )) hud += b;
++		else if( !Q_stricmp( ext, ".mip" )) world += b;
++		else if( !Q_stricmp( ext, ".mdl" )) models += b;
++		else if( !Q_stricmp( ext, ".spr" )) sprites += b;
++		else other += b;
++
++		for( j = ntop; j > 0 && GL2_TexBytesOf( gl_textures[top[j - 1]].texnum ) < b; j-- )
++			if( j < TOP ) top[j] = top[j - 1];
++		if( j < TOP )
++		{
++			top[j] = i;
++			if( ntop < TOP ) ntop++;
++		}
++	}
++	gEngfuncs.Con_Printf( "GPU textures KB: world %u, models %u, sprites %u, HUD %u, decals %u, lightmaps %u, other (menu, fonts, touch...) %u\n",
++		(uint)( world >> 10 ), (uint)( models >> 10 ), (uint)( sprites >> 10 ), (uint)( hud >> 10 ),
++		(uint)( decals >> 10 ), (uint)( light >> 10 ), (uint)( other >> 10 ));
++	for( uint j = 0; j < ntop; j++ )
++	{
++		const gl_texture_t *t = &gl_textures[top[j]];
++		gEngfuncs.Con_Printf( "  %4u KB %dx%d %s\n", GL2_TexBytesOf( t->texnum ) >> 10, t->width, t->height, t->name );
++	}
++	// everything in "other" (menu, fonts, touch...), largest first
++	{
++		static uint seen[MAX_TEXTURES / 32 + 1];
++		memset( seen, 0, sizeof( seen ));
++		gEngfuncs.Con_Printf( "Other textures:\n" );
++		for( int k = 0; k < 40; k++ )
++		{
++			uint best = 0, bestb = 0;
++			for( uint i = 1; i < gl_numTextures; i++ )
++			{
++				const gl_texture_t *t = &gl_textures[i];
++				const unsigned b = t->texnum ? GL2_TexBytesOf( t->texnum ) : 0;
++				const size_t len = Q_strlen( t->name );
++				const char *ext = len > 4 ? t->name + len - 4 : "";
++				if( b <= bestb || ( seen[i >> 5] & ( 1u << ( i & 31 ))) || FBitSet( t->flags, TF_ATLAS_PAGE )
++					|| t->name[0] == '{' || !Q_strnicmp( t->name, "#HUD/", 5 ) || !Q_strncmp( t->name, "*lightmap", 9 )
++					|| !Q_stricmp( ext, ".mip" ) || !Q_stricmp( ext, ".mdl" ) || !Q_stricmp( ext, ".spr" ))
++					continue;
++				best = i; bestb = b;
++			}
++			if( !best ) break;
++			seen[best >> 5] |= 1u << ( best & 31 );
++			gEngfuncs.Con_Printf( "  %4u KB %dx%d %s\n", bestb >> 10, gl_textures[best].width, gl_textures[best].height, gl_textures[best].name );
++		}
++	}
++}
++#endif
++
+ gl_texture_t *R_GetTexture( unsigned int texnum )
+ {
+ 	if( texnum >= MAX_TEXTURES )
+@@ -510,6 +585,50 @@ static void GL_SetTextureDimensions( gl_texture_t *tex, int width, int height, i
+ 		}
+ 	}
+ 
++#if XASH_SYMBIAN && XASH_GLES && !XASH_GL_STATIC
++	// Nokia E7: the VideoCore III has ~11 MB for textures (t0a0 ran out at
++	// 10.9 MB live). Only level art shrinks: world textures ("#....mip"),
++	// models ("#....mdl"), world sprites ("#....spr", not "#HUD/") and decals
++	// ("{..."). The menu's fonts and button atlas ("#..._font.bmp",
++	// "#btns_atlas_N.bmp") and the HUD stay sharp: halving them made the
++	// menu unreadable. A side >= 64 is always halved; from 6 MB live
++	// they are quartered (c0a0 at 14.6 MB ran at 1 fps).
++	if( tex->target == GL_TEXTURE_2D && !FBitSet( tex->flags, TF_ATLAS_PAGE ))
++	{
++		const size_t len = Q_strlen( tex->name );
++		const char *ext = len > 4 ? tex->name + len - 4 : "";
++		const qboolean level_art = tex->name[0] == '{' || !Q_strnicmp( tex->name, "gfx/env/", 8 ) // + sky
++			|| ( tex->name[0] == '#' && Q_strnicmp( tex->name, "#HUD/", 5 )
++				&& ( !Q_stricmp( ext, ".mip" ) || !Q_stricmp( ext, ".mdl" ) || !Q_stricmp( ext, ".spr" )));
++
++		// touch buttons are 256x256 icons drawn ~50 px wide: 64x64 is plenty
++		// (the 15+ icons took ~2 MB). (Halving the menu background tiles left
++		// white seams in the menu.)
++		if( !Q_strnicmp( tex->name, "touch_default/", 14 ))
++		{
++			while(( width > 64 || height > 64 ) && width >= 8 && height >= 8 )
++			{
++				width >>= 1;
++				height >>= 1;
++			}
++		}
++
++		if( level_art )
++		{
++			size_t GL2_TexLiveBytes( void );
++			const size_t live = GL2_TexLiveBytes();
++			const int min = 64;
++			int halvings = live >= ( 6u << 20 ) ? 2 : 1;
++
++			while( halvings-- > 0 && ( width >= min || height >= min ) && width >= 8 && height >= 8 )
++			{
++				width >>= 1;
++				height >>= 1;
++			}
++		}
++	}
++#endif
++
+ 	// set the texture dimensions
+ 	tex->width = Q_max( 1, width );
+ 	tex->height = Q_max( 1, height );
+@@ -975,6 +1094,13 @@ static qboolean GL_UploadTexture( gl_texture_t *tex, rgbdata_t *pic )
+ 
+ 	GL_SetTextureTarget( tex, pic ); // must be first
+ 
++#if XASH_SYMBIAN && XASH_GLES && !XASH_GL_STATIC
++	// Nokia E7: HUD pictures are drawn 1:1 and never minified, their mipmaps
++	// only took GPU memory (a third more, ~0.4 MB of the ~11 MB there is)
++	if( !Q_strnicmp( tex->name, "#HUD/", 5 ))
++		SetBits( tex->flags, TF_NOMIPMAP );
++#endif
++
+ 	// make sure what target is correct
+ 	if( tex->target == GL_NONE )
+ 	{
+@@ -1071,6 +1197,15 @@ static qboolean GL_UploadTexture( gl_texture_t *tex, rgbdata_t *pic )
+ 			if( !ImageCompressed( pic->type ) && !FBitSet( tex->flags, TF_NOMIPMAP ) && FBitSet( pic->flags, IMAGE_ONEBIT_ALPHA ))
+ 				data = GL_ApplyFilter( data, tex->width, tex->height );
+ 
++#if XASH_SYMBIAN && XASH_GLES && !XASH_GL_STATIC
++			// Nokia E7: the VideoCore III has ~11 MB for textures. When it
++			// refuses one (GL_OUT_OF_MEMORY), it is uploaded again at half
++			// size, rather than left missing (blank)
++			const size_t e7_size0 = tex->size;
++			const int e7_mips0 = tex->numMips;
++			int e7_retries = 0;
++e7_upload:
++#endif
+ 			// mips will be auto-generated if desired
+ 			for( int j = 0; j < mipCount; j++ )
+ 			{
+@@ -1078,12 +1213,48 @@ static qboolean GL_UploadTexture( gl_texture_t *tex, rgbdata_t *pic )
+ 				uint height = Q_max( 1, ( tex->height >> j ));
+ 				texsize = GL_CalcTextureSize( tex->format, width, height, tex->depth );
+ 				GL_TextureImageRAW( tex, i, j, width, height, tex->depth, pic->type, data );
++#if XASH_SYMBIAN && XASH_GLES && !XASH_GL_STATIC
++				{
++					// checked before GL_BuildMipMap, which overwrites the
++					// picture in place
++					const int err = pglGetError();
++
++					if( err == GL_OUT_OF_MEMORY && j == 0 && numSides == 1 && tex->depth == 1 && buf != NULL
++						&& e7_retries < 4 && tex->width >= 8 && tex->height >= 8 )
++					{
++						e7_retries++;
++						tex->width >>= 1;
++						tex->height >>= 1;
++						tex->size = e7_size0;
++						tex->numMips = e7_mips0;
++						mipCount = GL_CalcMipmapCount( tex, true );
++						gEngfuncs.Con_Printf( "GPU out of memory: %s uploaded again at %dx%d\n", tex->name, tex->width, tex->height );
++						data = GL_ResampleTexture( buf, pic->width, pic->height, tex->width, tex->height, normalMap );
++						if( !FBitSet( tex->flags, TF_NOMIPMAP ) && FBitSet( pic->flags, IMAGE_ONEBIT_ALPHA ))
++							data = GL_ApplyFilter( data, tex->width, tex->height );
++						goto e7_upload;
++					}
++					if( err == GL_OUT_OF_MEMORY && j > 0 )
++					{
++						// a smaller mip level failed: the texture is used without
++						// mipmaps (an incomplete mip chain would draw black)
++						gEngfuncs.Con_Printf( "GPU out of memory: %s without mipmaps\n", tex->name );
++						SetBits( tex->flags, TF_NOMIPMAP );
++						tex->numMips = e7_mips0 + 1;
++						break;
++					}
++					if( err != GL_NO_ERROR )
++						gEngfuncs.Con_Printf( S_OPENGL_ERROR "%s while uploading %s [%s]\n", GL_ErrorString( err ), tex->name, GL_TargetToString( tex->target ));
++				}
++#endif
+ 				if( mipCount > 1 )
+ 					GL_BuildMipMap( data, width, height, tex->depth, tex->flags );
+ 				tex->size += texsize;
+ 				tex->numMips++;
+ 
++#if !( XASH_SYMBIAN && XASH_GLES && !XASH_GL_STATIC )
+ 				GL_CheckTexImageError( tex );
++#endif
+ 			}
+ 
+ 			// move to next side
+diff --git a/ref/gl/gl_opengl.c b/ref/gl/gl_opengl.c
+index 9163182..b270967 100644
+--- a/ref/gl/gl_opengl.c
++++ b/ref/gl/gl_opengl.c
+@@ -32,7 +32,12 @@ CVAR_DEFINE_AUTO( r_lockpvs, "0", FCVAR_CHEAT, "lockpvs area at current point (p
+ CVAR_DEFINE_AUTO( r_lockfrustum, "0", FCVAR_CHEAT, "lock frustrum area at current point (cull test)" );
+ CVAR_DEFINE_AUTO( r_traceglow, "0", FCVAR_GLCONFIG, "cull flares behind models" );
+ CVAR_DEFINE_AUTO( gl_round_down, "2", FCVAR_GLCONFIG|FCVAR_READ_ONLY, "round texture sizes to nearest POT value" );
++#if defined( __SYMBIAN32__ )
++// Nokia E7: batching the world into VBOs cuts draw calls 2-4x (driver CPU time per draw dominates there)
++CVAR_DEFINE( r_vbo, "gl_vbo", "1", FCVAR_GLCONFIG, "draw world using VBO (known to be glitchy)" );
++#else
+ CVAR_DEFINE( r_vbo, "gl_vbo", "0", FCVAR_GLCONFIG, "draw world using VBO (known to be glitchy)" );
++#endif
+ CVAR_DEFINE( r_vbo_detail, "gl_vbo_detail", "0", FCVAR_GLCONFIG, "detail vbo mode (0: disable, 1: multipass, 2: singlepass, broken decal dlights)" );
+ CVAR_DEFINE( r_vbo_dlightmode, "gl_vbo_dlightmode", "1", FCVAR_GLCONFIG, "vbo dlight rendering mode (0-1)" );
+ CVAR_DEFINE( r_vbo_overbrightmode, "gl_vbo_overbrightmode", "0", FCVAR_GLCONFIG, "vbo overbright rendering mode (0-1)" );
+@@ -822,6 +827,7 @@ static void GL_InitExtensionsGLES( void )
+ 			GL_SetExtension( extid, true ); // required to be supported by wrapper
+ 
+ 			pglGetIntegerv( GL_MAX_TEXTURE_UNITS_ARB, &glConfig.max_texture_units );
++			pglGetError(); // a GL 1.x / ES 1.x query, GL_INVALID_ENUM on ES 2.0
+ 			if( glConfig.max_texture_units <= 1 )
+ 				pglGetIntegerv( GL_MAX_TEXTURE_IMAGE_UNITS_ARB, &glConfig.max_texture_units );
+ 			if( glConfig.max_texture_units <= 1 )
+@@ -842,6 +848,11 @@ static void GL_InitExtensionsGLES( void )
+ 				pglGetFloatv( GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &glConfig.max_texture_anisotropy );
+ 			break;
+ 		case GL_TEXTURE_LOD_BIAS:
++			// GL_EXT_texture_lod_bias on ES is the ES 1.x glTexEnv bias; on an
++			// ES 2.0 context glTexParameterf( GL_TEXTURE_LOD_BIAS_EXT ) is
++			// GL_INVALID_ENUM (one per mipmapped texture upload)
++			if( glConfig.context != CONTEXT_TYPE_GLES_1_X )
++				break;
+ 			if( GL_CheckExtension( "GL_EXT_texture_lod_bias", NULL, 0, "gl_texture_mipmap_biasing", extid, 0 ))
+ 				pglGetFloatv( GL_MAX_TEXTURE_LOD_BIAS_EXT, &glConfig.max_texture_lod_bias );
+ 			break;
+@@ -1116,6 +1127,7 @@ void GL_InitExtensions( void )
+ 
+ 	pglGetIntegerv( GL_MAJOR_VERSION, &major );
+ 	pglGetIntegerv( GL_MINOR_VERSION, &minor );
++	pglGetError(); // GL 3.0 / ES 3.0 queries: GL_INVALID_ENUM before that, don't blame the first texture upload
+ 	if( !major && glConfig.version_string )
+ 	{
+ 		const char *str = glConfig.version_string;
+diff --git a/ref/gl/gl_rsurf.c b/ref/gl/gl_rsurf.c
+index 03c8e32..35a0b9e 100644
+--- a/ref/gl/gl_rsurf.c
++++ b/ref/gl/gl_rsurf.c
+@@ -2209,6 +2209,41 @@ void R_GenerateVBO( void )
+ 	vbos.decaldata = Mem_Calloc( vbos.mempool, sizeof( vbodecaldata_t ) );
+ 	vbos.decaldata->lm = Mem_Calloc( vbos.mempool, sizeof( msurface_t* ) * numlightmaps );
+ 
++	// Sort the surfaces into (lightmap, texture) buckets once, in surface
++	// order. Both loops below used to scan every surface for every
++	// lightmap/texture pair (lightmaps x textures x surfaces): ~0.7 s of a
++	// level load on the Nokia E7. Same order, same result.
++	int *bkey = Mem_Calloc( vbos.mempool, sizeof( int ) * numsurfaces );
++	int *border = Mem_Calloc( vbos.mempool, sizeof( int ) * ( numsurfaces + 1 ));
++	int *bstart = Mem_Calloc( vbos.mempool, sizeof( int ) * ( numlightmaps * numtextures + 2 ));
++	for( int i = 0; i < numsurfaces; i++ )
++	{
++		msurface_t *surf = &surfaces[i];
++		texture_t *anim;
++		int j;
++
++		bkey[i] = -1;
++		if( surf->lightmaptexturenum < 0 || surf->lightmaptexturenum >= numlightmaps )
++			continue;
++		if( surf->flags & ( SURF_DRAWSKY | SURF_DRAWTURB | SURF_CONVEYOR | SURF_DRAWTURB_QUADS | SURF_TRANSPARENT ) )
++			continue;
++		anim = R_TextureAnimation( surf );
++		for( j = 0; j < numtextures && world->textures[j] != anim; j++ );
++		if( j == numtextures )
++			continue;
++		bkey[i] = surf->lightmaptexturenum * numtextures + j;
++		bstart[bkey[i] + 1]++;
++	}
++	for( int b = 0; b < numlightmaps * numtextures; b++ )
++		bstart[b + 1] += bstart[b];
++	{
++		int *fill = Mem_Calloc( vbos.mempool, sizeof( int ) * ( numlightmaps * numtextures + 1 ));
++		for( int i = 0; i < numsurfaces; i++ )
++			if( bkey[i] >= 0 )
++				border[bstart[bkey[i]] + fill[bkey[i]]++] = i;
++		Mem_Free( fill );
++	}
++
+ 	// count array lengths
+ 	for( int k = 0; k < numlightmaps; k++ )
+ 	{
+@@ -2216,19 +2251,12 @@ void R_GenerateVBO( void )
+ 		{
+ 			vbotexture_t *vbotex = &vbos.textures[k * numtextures + j];
+ 
+-			for( int i = 0; i < numsurfaces; i++ )
++			const int bucket = k * numtextures + j;
++			for( int bi = bstart[bucket]; bi < bstart[bucket + 1]; bi++ )
+ 			{
++				const int i = border[bi];
+ 				msurface_t *surf = &surfaces[i];
+ 
+-				if( surf->lightmaptexturenum != k )
+-					continue;
+-
+-				if( surf->flags & ( SURF_DRAWSKY | SURF_DRAWTURB | SURF_CONVEYOR | SURF_DRAWTURB_QUADS | SURF_TRANSPARENT ) )
+-					continue;
+-
+-				if( R_TextureAnimation( surf ) != world->textures[j] )
+-					continue;
+-
+ 				if( vbo->array_len + surf->polys->numverts > VBOINDEX_MAX )
+ 				{
+ 					vbotex->vboarray = vbo;
+@@ -2286,19 +2314,12 @@ void R_GenerateVBO( void )
+ 			if( maxindex < vbotex->len )
+ 				maxindex = vbotex->len;
+ 
+-			for( int i = 0; i < numsurfaces; i++ )
++			const int bucket = k * numtextures + j;
++			for( int bi = bstart[bucket]; bi < bstart[bucket + 1]; bi++ )
+ 			{
++				const int i = border[bi];
+ 				msurface_t *surf = &surfaces[i];
+ 
+-				if( surf->lightmaptexturenum != k )
+-					continue;
+-
+-				if( surf->flags & ( SURF_DRAWSKY | SURF_DRAWTURB | SURF_CONVEYOR | SURF_DRAWTURB_QUADS | SURF_TRANSPARENT ) )
+-					continue;
+-
+-				if( R_TextureAnimation( surf ) != world->textures[j] )
+-					continue;
+-
+ 				// switch to next array
+ 				if( len + surf->polys->numverts > VBOINDEX_MAX )
+ 				{
+@@ -3935,6 +3956,15 @@ void GL_BuildLightmaps( void )
+ {
+ 	int	nColinElim = 0;
+ 
++#if XASH_SYMBIAN && XASH_GLES && !XASH_GL_STATIC
++	// Nokia E7: overbright stores lightmaps at half brightness and relies on
++	// a 2x texture combine that gl2_shim does not do, so levels came out
++	// very dark. Plain lightmaps (gamma applied when they are built) instead.
++	// Forced here because opengl.cfg saves gl_overbright "1".
++	if( gl_overbright.value )
++		gEngfuncs.Cvar_SetValue( "gl_overbright", 0 );
++#endif
++
+ 	// release old lightmaps
+ 	for( int i = 0; i < MAX_LIGHTMAPS; i++ )
+ 	{
+@@ -4005,5 +4035,22 @@ void GL_BuildLightmaps( void )
+ 		// build lightmaps on the client-side
+ 		gEngfuncs.drawFuncs->GL_BuildLightmaps( );
+ 	}
++#if XASH_GLES && !XASH_GL_STATIC
++	if( gEngfuncs.Sys_CheckParm( "-log" )) // diagnostics only with E:\halflife\log
++	{
++		// texture memory so far (Nokia E7: VideoCore III runs out); counts
++		// every upload since start, including replaced/freed textures
++		void GL2_Tex16Stats( size_t *kept32, size_t *rgb565, size_t *rgba4444 );
++		size_t GL2_TexLiveBytes( void );
++		size_t k, a, b;
++		GL2_Tex16Stats( &k, &a, &b );
++		gEngfuncs.Con_Printf( "Texture uploads so far: %u KB 32-bit, %u KB RGB565, %u KB RGBA4444; %u KB on the GPU now\n",
++			(uint)( k >> 10 ), (uint)( a >> 10 ), (uint)( b >> 10 ), (uint)( GL2_TexLiveBytes() >> 10 ));
++		{
++			void GL_LogTextureMemory( void );
++			GL_LogTextureMemory();
++		}
++	}
++#endif
+ }
+ 
+diff --git a/ref/soft/r_draw.c b/ref/soft/r_draw.c
+index 5e64fcd..b6f6c0d 100644
+--- a/ref/soft/r_draw.c
++++ b/ref/soft/r_draw.c
+@@ -35,6 +35,122 @@ void R_GetTextureParms( int *w, int *h, int texnum )
+ Draw_StretchPicImplementation
+ =============
+ */
++enum
++{
++	STRETCH_NORMAL, // alpha test and blend per pixel
++	STRETCH_COPY,   // opaque: no alpha at all
++	STRETCH_ADD,    // kRenderTransAdd
++	STRETCH_FADE,   // kRenderScreenFadeModulate
++};
++
++/*
++=============
++R_StretchRows
++
++Always inlined with constant transparent/colored/mode, so each case gets its
++own loop without per-pixel tests of the render state (vid.* can't be kept in
++registers in a generic loop: the stores to dest may alias it).
++=============
++*/
++static inline __attribute__(( always_inline )) void R_StretchRows( const pixel_t *buffer, const qboolean transparent,
++	const qboolean colored, const int mode, int x, int y, int w, int h, int skip, uint height,
++	int s1, int s2, int t1, int t2, int picwidth )
++{
++	const int     alpha1 = vid.alpha;
++	const pixel_t color = vid.color;
++	const uint    fstep = (( s2 - s1 ) << 16 ) / w;
++
++	for( uint v = 0; v < height; v++ )
++	{
++		pixel_t *restrict       dest = vid.buffer + ( y + v ) * vid.rowbytes + x;
++		const uint              sv = ( skip + v ) * ( t2 - t1 ) / h + t1;
++		const pixel_t *restrict source = buffer + sv * picwidth + s1;
++		uint f = 0;
++
++		if( mode == STRETCH_COPY && !colored && fstep == ( 1 << 16 ))
++		{
++			memcpy( dest, source, w * sizeof( pixel_t ));
++			continue;
++		}
++
++		for( uint u = 0; u < (uint)w; u++ )
++		{
++			pixel_t src = source[f >> 16];
++			int     alpha = alpha1;
++			f += fstep;
++
++			if( transparent )
++			{
++				alpha &= src >> ( 16 - 3 );
++				src = src << 3;
++			}
++
++			if( mode != STRETCH_COPY && alpha == 0 )
++				continue;
++
++			if( colored )
++				src = vid.modmap[( src & 0xff00 ) | ( color >> 8 )] << 8 | ( src & color & 0xff ) | (( src & 0xff ) >> 3 );
++
++			if( mode == STRETCH_ADD )
++			{
++				pixel_t screen = dest[u];
++				dest[u] = vid.addmap[( src & 0xff00 ) | ( screen >> 8 )] << 8 | ( screen & 0xff ) | (( src & 0xff ) >> 0 );
++			}
++			else if( mode == STRETCH_FADE )
++			{
++				pixel_t screen = dest[u];
++				dest[u] = BLEND_COLOR( screen, color );
++			}
++			else if( mode == STRETCH_NORMAL && alpha < 7 )
++			{
++				pixel_t screen = dest[u];
++				dest[u] = BLEND_ALPHA( alpha, src, screen );
++			}
++			else
++				dest[u] = src;
++		}
++	}
++}
++
++#define STRETCH_CASE( t, c, m ) R_StretchRows( buffer, t, c, m, x, y, w, h, skip, height, s1, s2, t1, t2, picwidth )
++#define STRETCH_MODES( t, m ) \
++	do { if( colored ) STRETCH_CASE( t, true, m ); else STRETCH_CASE( t, false, m ); } while( 0 )
++
++static void R_StretchRowsDispatch( const pixel_t *buffer, qboolean transparent, int x, int y, int w, int h,
++	int skip, uint height, int s1, int s2, int t1, int t2, int picwidth )
++{
++	const qboolean colored = vid.color != COLOR_WHITE;
++	int mode;
++
++	if( vid.alpha == 0 || w <= 0 || !height )
++		return; // every mode skips alpha 0
++
++	if( vid.rendermode == kRenderTransAdd )
++		mode = STRETCH_ADD;
++	else if( vid.rendermode == kRenderScreenFadeModulate )
++		mode = STRETCH_FADE;
++	else if( !transparent && vid.alpha >= 7 )
++		mode = STRETCH_COPY;
++	else
++		mode = STRETCH_NORMAL;
++
++	switch( mode )
++	{
++	case STRETCH_COPY:
++		STRETCH_MODES( false, STRETCH_COPY );
++		break;
++	case STRETCH_ADD:
++		if( transparent ) STRETCH_MODES( true, STRETCH_ADD ); else STRETCH_MODES( false, STRETCH_ADD );
++		break;
++	case STRETCH_FADE:
++		if( transparent ) STRETCH_MODES( true, STRETCH_FADE ); else STRETCH_MODES( false, STRETCH_FADE );
++		break;
++	default:
++		if( transparent ) STRETCH_MODES( true, STRETCH_NORMAL ); else STRETCH_MODES( false, STRETCH_NORMAL );
++		break;
++	}
++}
++
+ static void R_DrawStretchPicImplementation( int x, int y, int w, int h, int s1, int t1, int s2, int t2, image_t *pic )
+ {
+ 	int      skip;
+@@ -85,55 +201,7 @@ static void R_DrawStretchPicImplementation( int x, int y, int w, int h, int s1,
+ 		buffer = pic->pixels[0];
+ 
+ 
+-#pragma omp parallel for schedule(static)
+-	for( int v = 0; v < height; v++ )
+-	{
+-		int     alpha1 = vid.alpha;
+-		pixel_t *dest = vid.buffer + ( y + v ) * vid.rowbytes + x;
+-		uint    sv = ( skip + v ) * ( t2 - t1 ) / h + t1;
+-		pixel_t *source = buffer + sv * pic->width + s1;
+-
+-		uint f = 0;
+-		uint fstep = (( s2 - s1 ) << 16 ) / w;
+-
+-		for( uint u = 0; u < w; u++ )
+-		{
+-			pixel_t src = source[f >> 16];
+-			int     alpha = alpha1;
+-			f += fstep;
+-
+-			if( transparent )
+-			{
+-				alpha &= src >> ( 16 - 3 );
+-				src = src << 3;
+-			}
+-
+-			if( alpha == 0 )
+-				continue;
+-
+-			if( vid.color != COLOR_WHITE )
+-				src = vid.modmap[( src & 0xff00 ) | ( vid.color >> 8 )] << 8 | ( src & vid.color & 0xff ) | (( src & 0xff ) >> 3 );
+-
+-			if( vid.rendermode == kRenderTransAdd )
+-			{
+-				pixel_t screen = dest[u];
+-				dest[u] = vid.addmap[( src & 0xff00 ) | ( screen >> 8 )] << 8 | ( screen & 0xff ) | (( src & 0xff ) >> 0 );
+-			}
+-			else if( vid.rendermode == kRenderScreenFadeModulate )
+-			{
+-				pixel_t screen = dest[u];
+-				dest[u] = BLEND_COLOR( screen, vid.color );
+-			}
+-			else if( alpha < 7 ) // && (vid.rendermode == kRenderTransAlpha || vid.rendermode == kRenderTransTexture ) )
+-			{
+-				pixel_t screen = dest[u];                    //  | 0xff & screen & src ;
+-				dest[u] = BLEND_ALPHA( alpha, src, screen ); // vid.alphamap[( alpha << 16)|(src & 0xff00)|(screen>>8)] << 8 | (screen & 0xff) >> 3 | ((src & 0xff) >> 3);
+-			}
+-			else
+-				dest[u] = src;
+-
+-		}
+-	}
++	R_StretchRowsDispatch( buffer, transparent, x, y, w, h, skip, height, s1, s2, t1, t2, pic->width );
+ }
+ 
+ 
+diff --git a/ref/soft/r_glblit.c b/ref/soft/r_glblit.c
+index 863d5b4..0537c22 100644
+--- a/ref/soft/r_glblit.c
++++ b/ref/soft/r_glblit.c
+@@ -12,6 +12,10 @@ struct swblit_s
+ 	qboolean (*pCreateBuffer)( int width, int height, uint *stride, uint *bpp, uint *r, uint *g, uint *b );
+ 	uint     rotate;
+ 	qboolean gl1;
++	// the platform takes ref_soft's own pixel_t format (pCreateBuffer gave
++	// bpp 2 and zero masks) and converts it itself, e.g. in a shader: we draw
++	// straight into its buffer and R_BlitScreen does no per-pixel work
++	qboolean raw;
+ } swblit;
+ 
+ 
+@@ -543,6 +547,7 @@ qboolean R_InitBlit( qboolean glblit )
+ static qboolean R_AllocScreen( void )
+ {
+ 	int w, h;
++	qboolean was_raw = swblit.raw;
+ 
+ 	if( gpGlobals->width < 128 )
+ 		gpGlobals->width = 128;
+@@ -566,6 +571,29 @@ static qboolean R_AllocScreen( void )
+ 				   &swblit.rmask, &swblit.gmask, &swblit.bmask ))
+ 		return false;
+ 
++	if( swblit.bpp == 2 && !swblit.rmask && !swblit.gmask && !swblit.bmask )
++	{
++		if( swblit.rotate || swblit.stride != (uint)w )
++		{
++			gEngfuncs.Con_Printf( S_ERROR "raw blit needs an unrotated, packed buffer\n" );
++			return false;
++		}
++		if( vid.buffer && !was_raw )
++			free( vid.buffer ); // ours, from a non-raw mode
++		vid.buffer = NULL;
++		swblit.raw = true;
++		// vid.screen still serves screenshots: describe the format as RGB565
++		swblit.rmask = 0xF800;
++		swblit.gmask = 0x07E0;
++		swblit.bmask = 0x001F;
++	}
++	else
++	{
++		if( was_raw )
++			vid.buffer = NULL; // was the platform's buffer
++		swblit.raw = false;
++	}
++
+ 	R_BuildScreenMap();
+ 	vid.width = gpGlobals->width;
+ 	vid.height = gpGlobals->height;
+@@ -574,6 +602,12 @@ static qboolean R_AllocScreen( void )
+ 		free( d_pzbuffer );
+ 	d_pzbuffer = malloc( vid.width * vid.height * 2 + 64 );
+ 
++	if( swblit.raw )
++	{
++		vid.buffer = swblit.pLockBuffer();
++		return vid.buffer != NULL;
++	}
++
+ 	if( vid.buffer )
+ 		free( vid.buffer );
+ 	vid.buffer = malloc( vid.width * vid.height * sizeof( pixel_t ));
+@@ -583,6 +617,15 @@ static qboolean R_AllocScreen( void )
+ 
+ void R_BlitScreen( void )
+ {
++	if( swblit.raw )
++	{
++		if( gpGlobals->width != vid.width || gpGlobals->height != vid.height )
++			R_AllocScreen();
++		else
++			swblit.pUnlockBuffer(); // the frame is already in the platform's buffer
++		return;
++	}
++
+ 	void *buffer = swblit.pLockBuffer();
+ //	gEngfuncs.Con_Printf("blit begin\n");
+ 	// memset( vid.buffer, 10, vid.width * vid.height );

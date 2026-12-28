@@ -1,0 +1,114 @@
+# Cross-compile Quake III Arena to libquake3.a for the Nokia E7 (Symbian^3,
+# ARMv6 + VFPv2). Invoked from the nokia-e7 workspace: `make q3-lib`. The Qt
+# frontend (quake3.pro + qt/main.cpp) links the archive and owns main().
+#
+# game (qagame), cgame and q3_ui are compiled natively instead of as QVMs.
+# Each normally is its own DLL with its own copies of q_shared.c, q_math.c,
+# bg_*.c..., so each is linked into one relocatable object whose symbols are
+# then made local, except its entry points, renamed <module>_dllEntry and
+# <module>_vmMain (e7/sys_e7.c Sys_LoadDll hands them to the engine).
+SYMBIAN_EPOC32 ?= /opt/symbian/sdk/epoc32
+SYMBIAN_GCC    ?= /opt/symbian/gcc
+OUT            ?= build-symbian
+OPT            ?= -O2
+CROSS := $(SYMBIAN_GCC)/bin/arm-none-symbianelf-
+CC := $(CROSS)gcc
+LD := $(CROSS)ld
+AR := $(CROSS)ar
+OBJCOPY := $(CROSS)objcopy
+
+CFLAGS = -std=gnu89 -fcommon -fgnu89-inline $(OPT) -nostdinc -fno-strict-aliasing \
+  -march=armv6 -mfpu=vfp -mfloat-abi=softfp -marm -mthumb-interwork -fsigned-char \
+  -include /opt/symbian/qt/mkspecs/common/symbian/symbianincludes.h \
+  --include=$(SYMBIAN_EPOC32)/include/gcce/gcce.h \
+  -D__SYMBIAN32__ -D__GCCE__ -D__EPOC32__ -D__MARM__ -D__EABI__ \
+  -D__MARM_ARMV5__ -D__MARM_INTERWORK__ -D__EXE__ \
+  -I$(SYMBIAN_EPOC32)/include/stdapis -I$(SYMBIAN_EPOC32)/include -I$(SYMBIAN_EPOC32)/include/variant \
+  -I$(SYMBIAN_GCC)/lib/gcc/arm-none-symbianelf/14.2.0/include \
+  -Did386=0 -DNDEBUG -DE7 -w -MMD -MP $(EXTRA)
+
+C := code
+CLIENT := cl_cgame cl_cin cl_console cl_input cl_keys cl_main cl_net_chan cl_parse cl_scrn cl_ui \
+  snd_adpcm snd_dma snd_mem snd_mix snd_wavelet
+QCOMMON := cm_load cm_patch cm_polylib cm_test cm_trace cmd common cvar files md4 msg net_chan \
+  huffman unzip vm vm_interpreted
+SERVER := sv_bot sv_ccmds sv_client sv_game sv_init sv_main sv_net_chan sv_snapshot sv_world
+BOTLIB := be_aas_bspq3 be_aas_cluster be_aas_debug be_aas_entity be_aas_file be_aas_main \
+  be_aas_move be_aas_optimize be_aas_reach be_aas_route be_aas_routealt be_aas_sample \
+  be_ai_char be_ai_chat be_ai_gen be_ai_goal be_ai_move be_ai_weap be_ai_weight be_ea \
+  be_interface l_crc l_libvar l_log l_memory l_precomp l_script l_struct
+JPEG := jcapimin jchuff jcinit jccoefct jccolor jfdctflt jcdctmgr jcphuff jcmainct jcmarker \
+  jcmaster jcomapi jcparam jcprepct jcsample jdapimin jdapistd jdatasrc jdcoefct jdcolor \
+  jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster jdpostct jdsample jdtrans jerror \
+  jidctflt jmemmgr jmemnobs jutils
+RENDERER := tr_animation tr_backend tr_bsp tr_cmds tr_curve tr_flares tr_font tr_image tr_init \
+  tr_light tr_main tr_marks tr_mesh tr_model tr_noise tr_scene tr_shade tr_shade_calc \
+  tr_shader tr_shadows tr_sky tr_surface tr_world
+E7 := sys_e7 net_e7 snd_e7 glimp_e7 qgl_e7
+
+ENGINE_SRC := $(CLIENT:%=$(C)/client/%.c) $(QCOMMON:%=$(C)/qcommon/%.c) $(SERVER:%=$(C)/server/%.c) \
+  $(BOTLIB:%=$(C)/botlib/%.c) $(JPEG:%=$(C)/jpeg-6/%.c) $(RENDERER:%=$(C)/renderer/%.c) \
+  $(C)/game/q_math.c $(C)/game/q_shared.c $(E7:%=$(C)/e7/%.c)
+
+GAME_SRC := $(addprefix $(C)/game/,ai_chat.c ai_cmd.c ai_dmnet.c ai_dmq3.c ai_main.c ai_team.c \
+  ai_vcmd.c bg_misc.c bg_pmove.c bg_slidemove.c g_active.c g_arenas.c g_bot.c g_client.c \
+  g_cmds.c g_combat.c g_items.c g_main.c g_mem.c g_misc.c g_missile.c g_mover.c g_session.c \
+  g_spawn.c g_svcmds.c g_syscalls.c g_target.c g_team.c g_trigger.c g_utils.c g_weapon.c \
+  q_math.c q_shared.c)
+CGAME_SRC := $(addprefix $(C)/game/,bg_misc.c bg_pmove.c bg_slidemove.c q_math.c q_shared.c) \
+  $(addprefix $(C)/cgame/,cg_consolecmds.c cg_draw.c cg_drawtools.c cg_effects.c cg_ents.c \
+  cg_event.c cg_info.c cg_localents.c cg_main.c cg_marks.c cg_players.c cg_playerstate.c \
+  cg_predict.c cg_scoreboard.c cg_servercmds.c cg_snapshot.c cg_syscalls.c cg_view.c cg_weapons.c)
+UI_SRC := $(addprefix $(C)/game/,bg_misc.c q_math.c q_shared.c) $(C)/e7/q3ui_syscalls.c \
+  $(addprefix $(C)/q3_ui/,ui_addbots.c ui_atoms.c ui_cdkey.c ui_cinematics.c ui_confirm.c \
+  ui_connect.c ui_controls2.c ui_credits.c ui_demo2.c ui_display.c ui_gameinfo.c ui_ingame.c \
+  ui_loadconfig.c ui_main.c ui_menu.c ui_mfield.c ui_mods.c ui_network.c ui_options.c \
+  ui_playermodel.c ui_players.c ui_playersettings.c ui_preferences.c ui_qmenu.c \
+  ui_removebots.c ui_saveconfig.c ui_serverinfo.c ui_servers2.c ui_setup.c ui_sound.c \
+  ui_sparena.c ui_specifyserver.c ui_splevel.c ui_sppostgame.c ui_spskill.c ui_startserver.c \
+  ui_team.c ui_teamorders.c ui_video.c)
+
+obj = $(patsubst $(C)/%.c,$(OUT)/$(1)/%.o,$(2))
+ENGINE_OBJ := $(call obj,eng,$(ENGINE_SRC))
+GAME_OBJ   := $(call obj,game,$(GAME_SRC))
+CGAME_OBJ  := $(call obj,cgame,$(CGAME_SRC))
+UI_OBJ     := $(call obj,ui,$(UI_SRC))
+
+$(OUT)/libquake3.a: $(ENGINE_OBJ) $(OUT)/game.o $(OUT)/cgame.o $(OUT)/ui.o
+	rm -f $@ && $(AR) rcs $@ $^
+
+# module: only <m>_dllEntry / <m>_vmMain stay visible. -d allocates the common
+# symbols (-fcommon tentative definitions) now: objcopy cannot localise a common,
+# and it would merge with the engine's or another module's symbol of that name
+# (game's vmCvar_t g_gametype onto botlib's int g_gametype, game+cgame pm/pml)
+define module
+$(OUT)/$(1).o: $(2) Makefile.symbian
+	$(LD) -r -d -o $(OUT)/$(1).raw.o $(2)
+	$(OBJCOPY) --redefine-sym dllEntry=$(1)_dllEntry --redefine-sym vmMain=$(1)_vmMain \
+	  --keep-global-symbol=$(1)_dllEntry --keep-global-symbol=$(1)_vmMain $(OUT)/$(1).raw.o $$@
+endef
+$(eval $(call module,game,$(GAME_OBJ)))
+$(eval $(call module,cgame,$(CGAME_OBJ)))
+$(eval $(call module,ui,$(UI_OBJ)))
+
+$(OUT)/eng/%.o: EXTRA += -I$(C)/e7/compat -I$(SYMBIAN_EPOC32)/include/GLES2
+$(OUT)/eng/botlib/%.o: EXTRA += -DBOTLIB
+$(OUT)/game/%.o: EXTRA += -DQAGAME
+$(OUT)/cgame/%.o: EXTRA += -DCGAME
+
+$(OUT)/eng/%.o: $(C)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(OUT)/game/%.o: $(C)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(OUT)/cgame/%.o: $(C)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(OUT)/ui/%.o: $(C)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# header dependencies (-MMD): a changed header (tr_local.h's shader_t) must
+# rebuild every file that includes it, or old and new struct layouts mix
+-include $(ENGINE_OBJ:.o=.d) $(GAME_OBJ:.o=.d) $(CGAME_OBJ:.o=.d) $(UI_OBJ:.o=.d)

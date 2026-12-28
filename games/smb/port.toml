@@ -1,0 +1,9 @@
+title = "Super Mario Bros."
+needs = "your own smb.nes or smb2j.fds"
+
+[[tree]]
+dest = "sources/SMB-Vanilla"
+changes = "upstream.delta"
+license = "GPL-3.0-only (only our own lines are stored)"
+files = "files"
+nested = ["Nes_Snd_Emu"]

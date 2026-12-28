@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- generic gamepad icon (original artwork) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="88" height="88" viewBox="0 0 88 88">
+  <rect x="2" y="2" width="84" height="84" rx="18" fill="#2b3a67"/>
+  <path d="M16 34 Q16 26 26 26 H62 Q72 26 72 34 L76 58 Q78 68 68 66 L58 56 H30 L20 66 Q10 68 12 58 Z" fill="#e8e8f0"/>
+  <rect x="24" y="38" width="5" height="15" rx="1" fill="#2b3a67"/>
+  <rect x="19" y="43" width="15" height="5" rx="1" fill="#2b3a67"/>
+  <circle cx="60" cy="40" r="4" fill="#3a7bd5"/>
+  <circle cx="53" cy="48" r="4" fill="#3fbf6a"/>
+  <circle cx="44" cy="36" r="2.5" fill="#d64545"/>
+</svg>

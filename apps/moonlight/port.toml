@@ -1,0 +1,11 @@
+title = "Moonlight"
+
+[[tree]]
+dest = "third_party/moonlight-common-c"
+nested = ["enet", "nanors"]
+
+[[tree]]
+dest = "third_party/mbedtls"
+
+[[tree]]
+dest = "third_party/opus"

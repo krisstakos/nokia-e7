@@ -1,0 +1,49 @@
+# EKA2L1 (Symbian emulator) in a box: runs real .sis packages on a firmware
+# you provide, on a private Xvfb display (or your X server).
+#
+#   make eka-image
+#   make eka-device FW=path/to/RM-626      (once: install the phone from its firmware)
+#   make eka-run SIS=out/hello.sis         (see the Makefile for the rest)
+#
+# Built from source at a pinned commit, with our patches in docker/eka2l1/:
+#   0001  esock Send() on Symbian^3/Belle used the pre-S^3 IPC layout and failed
+#         every TCP write with KErrArgument (-6): no networking for Qt apps.
+#   0003  glBufferData rejected GL_STREAM_DRAW (INVALID_ENUM): the buffer never got
+#         a host handle and the next draw crashed the emulator (sm64 port).
+#   0004  GL_MIRRORED_REPEAT was rejected as a wrap mode (left at GL_REPEAT): mirrored
+#         textures such as sm64 shadows came out as blocky squares.
+#   0005  Native HTTP (RHTTPSession) never got past RConnection setup: GetIntSetting
+#         lacked IAP\IAPService, and every 16-bit descriptor IPC arg was sized as
+#         4 bytes (handle and flag_16b share bit 0), so GetDesSetting -> KErrOverflow.
+#         Fixes S60Maps tiles and any Symbian app using the HTTP framework.
+FROM ubuntu:26.04 AS build
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates git cmake ninja-build build-essential pkg-config python3 nasm \
+        libgtk-3-dev libpulse-dev libasound2-dev libsdl2-dev libgl-dev libegl-dev libx11-dev \
+        qt6-base-dev qt6-base-private-dev qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools \
+        libqt6svg6-dev qt6-multimedia-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG EKA_COMMIT=62f0180edcdf12e62a6eec30ddf84a9bd4fc805a
+RUN git init /src && cd /src \
+    && git remote add origin https://github.com/EKA2L1/EKA2L1.git \
+    && git fetch --depth 1 origin "$EKA_COMMIT" && git checkout -q FETCH_HEAD \
+    && git submodule update --init --recursive --depth 1 --jobs 8
+COPY docker/eka2l1/*.patch /patches/
+RUN cd /src && for p in /patches/*.patch; do echo "applying $p"; git apply "$p"; done
+RUN cd /src && cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DEKA2L1_NO_TERMINAL=ON \
+    && cmake --build build --target eka2l1_qt \
+    && mkdir -p /opt/eka2l1 && cp -a build/bin/. /opt/eka2l1/
+
+FROM ubuntu:26.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates curl xvfb xdotool x11-utils imagemagick file \
+        libgl1 libegl1 libopengl0 libglx-mesa0 libgl1-mesa-dri \
+        libqt6widgets6 libqt6gui6 libqt6network6 libqt6svg6 libqt6multimedia6 qt6-qpa-plugins \
+        libgtk-3-0t64 libpulse0 libasound2t64 libsdl2-2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /opt/eka2l1 /opt/eka2l1
+COPY docker/scripts/eka-run.sh /opt/eka-run.sh
+ENTRYPOINT ["/opt/eka-run.sh"]

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Nokia//DTD PLIST 1.0//EN" "http://www.nokia.com/NOKIA_COM_1/DTDs/plist-1.0.dtd">
+<plist version="1.0">
+    <dict>
+        <key>DisplayName</key>
+        <string>Weather Tile</string>
+        <key>Identifier</key>
+        <string>org.nokiadev.weather.tile</string>
+        <key>Version</key>
+        <string>1.2</string>
+        <key>MainHTML</key>
+        <string>index.htm</string>
+        <key>MiniViewEnabled</key>
+        <true/>
+        <key>AllowNetworkAccess</key>
+        <false/>
+    </dict>
+</plist>

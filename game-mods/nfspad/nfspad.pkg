@@ -1,0 +1,9 @@
+&EN
+; Partial upgrade of the installed "NFS Shift keys" package: replaces three files, keeps the saved game.
+#{"NFS Shift keys"},(0x20036f92),1,0,14,TYPE=PU
+%{"Personal mod"}
+:"Personal mod"
+[0x20022E6D], 0, 0, 0, {"Series60ProductID"}
+"NFSShift.exe"-"!:\sys\bin\NFSShift.exe"
+"e7p.dll"-"!:\sys\bin\e7p.dll"
+"NFSShift.s3e"-"!:\private\20036f92\NFSShift.s3e"

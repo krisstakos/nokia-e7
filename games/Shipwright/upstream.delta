@@ -1,0 +1,1156 @@
+Changes to https://github.com/HarbourMasters/Shipwright.git for the Nokia E7.
+Base commit: d4bf6528a3bb242bc5d862e4f1ab2b6d385c157b
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: only our own lines are stored; the original has no licence (see LICENSING.md)
+
+file soh/assets/tools/torch-cli/main.cpp
+base b229b75d1b5ce568db7b70a2010a8060f2194b6b836b6dc0fcfe9397764410a6
+result 723760eada0c6bf2d06b0eae5924afb12079e50c02076f95f239a1ccf7908c6b
+a7 1
+#include <cstdint>
+a17 33
+// Reads a rom and puts it in big-endian (.z64) order, which is all config.yml knows.
+static std::vector<uint8_t> LoadRom(const std::string& path) {
+    std::vector<uint8_t> data;
+    FILE* f = fopen(path.c_str(), "rb");
+    if (f == nullptr) {
+        return data;
+    }
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (size >= 4) {
+        data.resize((size_t)size);
+        if (fread(data.data(), 1, data.size(), f) != data.size()) {
+            data.clear();
+        }
+    }
+    fclose(f);
+    if (data.size() < 4) {
+        return {};
+    }
+    if (data[0] == 0x37 && data[1] == 0x80) { // .v64: bytes swapped in pairs
+        for (size_t i = 0; i + 1 < data.size(); i += 2) {
+            std::swap(data[i], data[i + 1]);
+        }
+    } else if (data[0] == 0x40 && data[1] == 0x12) { // .n64: little-endian words
+        for (size_t i = 0; i + 3 < data.size(); i += 4) {
+            std::swap(data[i], data[i + 3]);
+            std::swap(data[i + 1], data[i + 2]);
+        }
+    }
+    return data;
+}
+
+d101 1
+a101 1
+        const std::string archive = SohTorch::Extract(LoadRom(rom), src, dest, version, nullptr);
+file soh/include/functions.h
+base 1f34c3b9b18aa80a14c9a1a60552eede2a4ed0cfe09dc4acf2455f958be579c8
+result 0d0eaf8956736ba1ecfc064352f0c5ad4b431a56b0f923d71f927f2469ed1960
+d66 1
+a66 1
+#elif !defined(__APPLE__) && !defined(__SWITCH__) && !defined(__OpenBSD__) && !defined(TARGET_E7)
+file soh/soh/Enhancements/cosmetics/CosmeticsEditor.cpp
+base 34ff9165f0eb898696d238542cdf940a2e23c4b7cdde55c0e18a0767db61b6eb
+result d65417937cec808df623a17ac7dcc7573e59e94423f478d27cf2f2d302063b59
+a498 15
+#ifdef TARGET_E7
+// The phone never shows the ImGui cosmetics editor, so rainbow modes are
+// normally all off, yet this ran ~400 CVar string lookups a frame (about 5%
+// of the game thread on the E7). Look for any rainbow switch every 64 frames;
+// with none, keep only the per-frame parts that don't depend on one.
+static bool E7AnyRainbowCvar() {
+    for (auto& [id, cosmeticOption] : cosmeticOptions) {
+        if (cosmeticOption.supportsRainbow && CVarGetInteger(cosmeticOption.rainbowCvar, 0)) {
+            return true;
+        }
+    }
+    return E7AnyCustomCosmeticRainbow();
+}
+#endif
+
+a499 18
+#ifdef TARGET_E7
+    static unsigned e7Tick = 0;
+    static bool e7Rainbow = true;
+    if ((e7Tick++ & 63) == 0) {
+        e7Rainbow = E7AnyRainbowCvar();
+    }
+    if (!e7Rainbow) {
+        ApplyCustomCosmetics();
+        if (gPlayState != nullptr && CVarGetInteger(CVAR_COSMETIC("Link.BodySize.Changed"), 0)) {
+            static Player* player = GET_PLAYER(gPlayState);
+            float scale = CVarGetFloat(CVAR_COSMETIC("Link.BodySize.Value"), 0.01f);
+            player->actor.scale.x = scale;
+            player->actor.scale.y = scale;
+            player->actor.scale.z = scale;
+        }
+        return;
+    }
+#endif
+file soh/soh/Enhancements/cosmetics/CosmeticsEditor.h
+base e59547422d295689bb8c3de8246fc4c27839d318926414dd10e1eed0a46d7c19
+result 745ae0d875d4b9d75e958a6d6f38fd7cf54bbc5c60a640c28271dbdf20f496b7
+a159 3
+#ifdef TARGET_E7
+bool E7AnyCustomCosmeticRainbow();
+#endif
+file soh/soh/Enhancements/cosmetics/CustomLogoTitle.cpp
+base a26cd401265dedafe75da45ca5cc909bcf8fbf74d655b93f4ead0f854362999e
+result ba12d4bf26acab34122c9e4d23e09e2fb3cce0679a1ca68f2b89e1326a709b78
+a124 9
+#ifdef TARGET_E7
+// On the phone the port's own logo is skipped (seconds of extra boot, as the
+// Harbour Masters scene in SpaghettiKart): the default is the N64 logo only.
+static inline int32_t E7BootSequence() {
+    const int32_t v = CVarGetInteger(CVAR_BOOTSEQUENCE_NAME, CVAR_BOOTSEQUENCE_DEFAULT);
+    return v == BOOTSEQUENCE_DEFAULT ? BOOTSEQUENCE_AUTHENTIC : v;
+}
+#define CVAR_BOOTSEQUENCE_VALUE E7BootSequence()
+#else
+a125 1
+#endif
+file soh/soh/Enhancements/cosmetics/DynamicCosmeticsEditor.cpp
+base 95004a6c05845a4beb4cbe9a485150279d11581f37a5884a8c7c6aa8ebf26ce2
+result a8e4a1d5fa4503cb8c467f80ff6fb0c6e8858c0ca12c1bf97f1ab69a4040da34
+a464 11
+#ifdef TARGET_E7
+bool E7AnyCustomCosmeticRainbow() {
+    for (const auto& entry : customCosmeticEntries) {
+        if (CVarGetInteger(entry.option.rainbowCvar, 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
+file soh/soh/Enhancements/debugger/dlViewer.cpp
+base 93f200a511a0a26184d996e79592dabedc6627ecb5ddefbaae5007003ac05cb0
+result cb331332bdb8fe947e3fce861dfcc01a36ad11ff26027e242fa79f7209f86cc0
+a334 1
+#ifndef TARGET_E7 // a debug window the phone never shows: it sorts every display list name
+a335 1
+#endif
+file soh/soh/Enhancements/randomizer/SeedContext.cpp
+base 44841b8e87bcebf579a5ebd7e15c4fdeeaedf30b10321f4f387c9bd23f6454a3
+result 796d7193b9958b956f0806221232c6a9a35a44b8ecd61723510be318503beee4
+d57 1
+a57 1
+static void InitHintData() {
+a62 16
+}
+
+#ifdef TARGET_E7
+void E7InitHintData() {
+    static bool started = false;
+    if (!started) {
+        started = true; // first: the init itself reads the table
+        InitHintData();
+    }
+}
+#endif
+
+void Context::InitStaticData() {
+#ifndef TARGET_E7
+    InitHintData();
+#endif
+file soh/soh/Enhancements/randomizer/static_data.cpp
+base 86afda6d02be64a5acef721fc98f1b77176631470bc1d730b8aec54f370bf72d
+result 659ef41706e1daced487968ea097268fc19dba5588de12d6bdb7d3d831b3c1bc
+d259 4
+a262 4
+E7LazyHints<std::unordered_map<std::string, uint32_t>> StaticData::hintNameToEnum = {};
+E7LazyHints<std::unordered_map<std::string, uint32_t>> StaticData::hintTypeNameToEnum = {};
+E7LazyHints<std::unordered_map<std::string, uint32_t>> StaticData::areaNameToEnum = {};
+E7LazyHints<std::unordered_map<std::string, uint32_t>> StaticData::trialNameToEnum = {};
+d3032 1
+a3032 1
+E7LazyHints<std::array<HintText, RHT_MAX>> StaticData::hintTextTable = {};
+file soh/soh/Enhancements/randomizer/static_data.h
+base 52e5c15365cf892693e12607c3d6aebef74cdb25075a2b4a088ea72ca148a249
+result e00fc6f5941963603d2164efae9085e2e0b54e2d70c3c0b1889ed44a6d8ae803
+a20 23
+#ifdef TARGET_E7
+// The randomizer's hint texts (~1600 in three languages, plus the name maps made
+// from them) take over a second to build at startup on the Nokia E7 and a normal
+// game never reads them: build them the first time something does.
+void E7InitHintData(); // SeedContext.cpp
+template <class T> struct E7LazyHints : T {
+    E7LazyHints& operator=(T&& other) {
+        T::operator=(std::move(other));
+        return *this;
+    }
+    template <class K> decltype(auto) operator[](K&& key) {
+        E7InitHintData();
+        return T::operator[](std::forward<K>(key));
+    }
+    template <class K> auto find(K&& key) {
+        E7InitHintData();
+        return T::find(std::forward<K>(key));
+    }
+};
+#else
+template <class T> using E7LazyHints = T;
+#endif
+
+d85 1
+a85 1
+    static E7LazyHints<std::unordered_map<std::string, uint32_t>> hintNameToEnum;
+d87 1
+a87 1
+    static E7LazyHints<std::unordered_map<std::string, uint32_t>> hintTypeNameToEnum;
+d90 1
+a90 1
+    static E7LazyHints<std::unordered_map<std::string, uint32_t>> areaNameToEnum;
+d92 1
+a92 1
+    static E7LazyHints<std::unordered_map<std::string, uint32_t>> trialNameToEnum;
+d103 1
+a103 1
+    static E7LazyHints<std::array<HintText, RHT_MAX>> hintTextTable;
+file soh/soh/OTRGlobals.cpp
+base e31c6fc9983fdaa22602a38a622bdb8d02690f34c9e2ffd6e11216a3df6c5353
+result 36c0408e448d976755ece79a50b4c93badef3e10b52f8f1e91c1bc412ec68680
+d59 1
+a59 1
+#if not defined(__SWITCH__) && not defined(__WIIU__) && not defined(TARGET_E7)
+a277 7
+#ifdef TARGET_E7
+extern "C" void e7fe_trace(const char*);
+#define E7STEP(s) e7fe_trace(s)
+#else
+#define E7STEP(s) ((void)0)
+#endif
+
+a285 1
+    E7STEP("boot: soh.o2r version");
+a288 1
+    E7STEP("boot: config");
+a304 1
+    E7STEP("boot: resource manager");
+a310 1
+    E7STEP("boot: window");
+a313 16
+#ifdef TARGET_E7
+    // ImGui's windows are never shown on the phone (the Qt frontend has its own
+    // menus). Eight fonts, each with ~1000 merged icons, and a 5 MB Japanese one
+    // took seconds to unpack and rasterise and megabytes of texture: one small
+    // font stands in for all of them.
+    if (sohArchiveVersionMatch) {
+        auto overlay = context->GetRawInstance()->GetWindow()->GetGui()->GetGameOverlay();
+        overlay->LoadFont("Press Start 2P", 12.0f, "fonts/PressStart2P-Regular.ttf");
+        overlay->SetCurrentFont("Press Start 2P");
+        ImFont* font = ImGui::GetIO().Fonts->Fonts[0];
+        fontMonoSmall = fontMono = fontMonoLarger = fontMonoLargest = font;
+        fontStandard = fontStandardLarger = fontStandardLargest = fontJapanese = font;
+        ImGui::GetIO().FontDefault = font;
+    }
+    E7STEP("boot: fonts");
+#else
+a330 1
+#endif
+a411 5
+#ifdef TARGET_E7
+    // No extractor on the phone: oot.o2r is made on a PC, and the E7 frontend checks
+    // for it (and installs soh.o2r) before the game starts.
+    return;
+#else
+a822 1
+#endif // TARGET_E7
+a848 1
+    E7STEP("boot: oot.o2r added");
+a880 1
+    E7STEP("boot: logging, crash handler");
+a962 1
+    E7STEP("boot: audio, resource types");
+a963 1
+    E7STEP("boot: languages");
+a966 1
+    E7STEP("boot: static item data");
+a970 1
+    E7STEP("boot: item table");
+a971 1
+    E7STEP("boot: randomizer tables");
+a1068 16
+#ifdef E7PROF
+extern "C" void e7prof_mark_audio_begin(void);
+extern "C" void e7prof_mark_audio_end(void);
+#endif
+
+#if defined(TARGET_E7) && !defined(E7PROF)
+#include "../../e7/e7_frontend.h"
+#include "../../e7/e7_timing.h"
+#define E7TRACE(s) e7fe_trace(s)
+#define E7T_MARK(m) e7t_mark(m)
+extern "C" void e7_audio_thread_started(void); // e7/qt/main.cpp: lowers its priority
+#else
+#define E7TRACE(s) ((void)0)
+#define E7T_MARK(m) ((void)0)
+#endif
+
+a1069 4
+#if defined(TARGET_E7) && !defined(E7PROF)
+    E7TRACE("audio thread: running");
+    e7_audio_thread_started();
+#endif
+a1095 6
+#ifdef E7PROF
+        e7prof_mark_audio_begin();
+#elif defined(TARGET_E7)
+        E7TRACE("audio thread: synthesis");
+        const double e7t0 = e7_now_ms();
+#endif
+a1099 5
+#ifdef E7PROF
+        e7prof_mark_audio_end();
+#elif defined(TARGET_E7)
+        e7t_add(E7T_AUDIO_THREAD, e7_now_ms() - e7t0);
+#endif
+a1102 1
+        E7TRACE("audio thread: frame queued");
+a1126 3
+#ifdef TARGET_E7
+    E7Fonts_Stop();
+#endif
+a1459 6
+#ifdef TARGET_E7
+    // Only the "alt/" replacements are ever looked up here (ResourceMgr_FileExists
+    // asks the archives instead), and the game data has none: no need to copy
+    // 40000 names twice.
+    auto lst = *Ship::Context::GetRawInstance()->GetResourceManager()->GetArchiveManager()->ListFiles("alt/*").get();
+#else
+a1460 1
+#endif
+d1463 3
+a1465 4
+        // extension = everything after the last dot (the whole name without one)
+        const size_t dot = rPath.rfind('.');
+        std::string ext = dot == std::string::npos ? rPath : rPath.substr(dot + 1);
+        std::string nPath = rPath.substr(0, dot);
+a1508 3
+#ifdef TARGET_E7
+    SPDLOG_ERROR("{}: {}", title, body);
+#else
+a1509 1
+#endif
+a1557 1
+    E7TRACE("startup: engine up");
+a1566 1
+    E7TRACE("startup: managers");
+a1567 2
+    E7TRACE("startup: gui windows");
+#ifndef TARGET_E7 // the desktop menu is never shown on the phone
+a1568 2
+#endif
+    E7TRACE("startup: menus built");
+a1587 1
+    E7TRACE("startup: messages loaded");
+a1588 1
+    E7TRACE("startup: audio files loaded");
+a1589 1
+    E7TRACE("startup: file index built");
+a1599 1
+#ifndef TARGET_E7 // only the desktop trackers and editors draw these
+a1600 2
+#endif
+    E7TRACE("startup: item icons");
+a1623 1
+    E7TRACE("startup: hooks registered");
+a1625 1
+    E7TRACE("startup: InitOTR done");
+a1824 7
+#if defined(TARGET_E7) && !defined(E7PROF)
+extern "C" {
+unsigned g_e7GameTicks;     // game ticks run (perf.log)
+unsigned g_e7SkippedDraws;  // ticks run without drawing them (frame skip)
+}
+#endif
+
+a1843 8
+#ifdef TARGET_E7
+    // The N64 logo, title and file screens tick at 60 Hz and the phone draws
+    // ~32 of them a second, so they ran at half speed (measured 2026-12-21).
+    // Draw every second tick; the loop below then has no frame to run between.
+    if (original_fps > 30 && target_fps < 60) {
+        fps = 30;
+    }
+#endif
+a1871 40
+#if defined(TARGET_E7) && !defined(E7PROF)
+    // Frame skip: in a busy scene a 20 Hz tick took ~65 ms on the phone (Kokiri
+    // Forest, 2026-12-21), so the whole game ran in slow motion. When the ticks
+    // fall a whole tick behind real time, run the next one without drawing it,
+    // at most one tick in four (4.7.15 allowed every other one: Kokiri Forest
+    // then drew 9 pictures a second for only +1 tick/s). Not while paused or
+    // during a scene transition: the
+    // pause screen and some wipes copy the last drawn picture. noskip.on turns
+    // it off.
+    {
+        static int e7SkipMode = -1;
+        static double e7Last, e7Lag;
+        static int e7SinceSkip = 99;   // ticks drawn since the last skip
+        if (e7SkipMode < 0) {
+            FILE* f = fopen("noskip.on", "rb");
+            e7SkipMode = f ? 0 : 1;
+            if (f) fclose(f);
+        }
+        const double now = e7_now_ms();
+        const double tickMs = 1000.0 / original_fps;
+        if (e7Last > 0) {
+            // One long tick (a load, a flash write) counts for half a tick at most:
+            // catching up on all of it skipped several pictures in the second after,
+            // a stutter behind every stutter.
+            e7Lag += std::min((now - e7Last) - tickMs, tickMs / 2);
+            if (e7Lag < 0) e7Lag = 0;
+        }
+        e7Last = now;
+        g_e7GameTicks++;
+        const bool quiet = gPlayState != nullptr && gPlayState->pauseCtx.state == 0 &&
+                           gPlayState->transitionTrigger == 0 && gPlayState->transitionMode == 0;
+        if (e7SkipMode && original_fps <= 20 && quiet && e7SinceSkip >= 3 && e7Lag >= tickMs && count > 0) {
+            count = 0;
+            e7SinceSkip = 0;
+            g_e7SkippedDraws++;
+        } else {
+            e7SinceSkip++;
+        }
+    }
+#endif
+a1873 3
+#ifdef TARGET_E7
+    E7Fonts_Start();
+#endif
+a1877 2
+    E7TRACE("frame: waiting for audio");
+    E7T_MARK(E7T_MARK_AUDIO_WAIT);
+a1883 2
+    E7T_MARK(E7T_MARK_AUDIO_DONE);
+    E7TRACE("frame: audio done");
+file soh/soh/ResourceManagerHelpers.cpp
+base 9ba08207f8bc0f4d022d003cd2e26f3d9dced9b28b3a90d8c3096d5b8658b841
+result 3100fefcc9e6c339a75e1d6aaea880619785a4f9ed55015082b8613a417bfa1a
+a246 3
+#ifdef TARGET_E7 // the extension index only holds "alt/" files there
+    return Ship::Context::GetRawInstance()->GetResourceManager()->GetArchiveManager()->HasFile(path);
+#endif
+a250 21
+#if defined(TARGET_E7) && !defined(E7PROF)
+    // No "alt/" file in the archives (the phone's usual case): nothing to build
+    // or hash. Rechecked if the extension index changes size.
+    {
+        static size_t e7Size = (size_t)-1;
+        static bool e7AnyAlt = true;
+        if (ExtensionCache.size() != e7Size) {
+            e7Size = ExtensionCache.size();
+            e7AnyAlt = false;
+            for (const auto& kv : ExtensionCache) {
+                if (kv.first.compare(0, 4, "alt/") == 0) {
+                    e7AnyAlt = true;
+                    break;
+                }
+            }
+        }
+        if (!e7AnyAlt) {
+            return 0;
+        }
+    }
+#endif
+a274 41
+#if defined(TARGET_E7) && !defined(E7PROF)
+// By-name lookups were ~20% of the game thread in Kokiri Forest on the phone
+// (2026-12-21): each one builds the path and its "alt/" twin, hashes both and
+// takes the cache mutex twice. The game passes the same static name strings
+// every frame, so remember the answer per name pointer (the text is compared
+// too, for names built in buffers). Game thread only (its stack is the heap
+// block e7/qt/main.cpp runs the engine on); dropped on any resource change.
+extern "C" {
+extern volatile unsigned g_e7ResourceGen;  // libultraship ResourceManager.cpp
+extern char* g_e7GameStackLo;
+extern char* g_e7GameStackHi;
+extern const char* g_e7CodeLo;
+extern const char* g_e7CodeHi;
+}
+namespace {
+struct E7NameCacheEntry {
+    const char* ptr = nullptr;
+    std::string path;
+    std::shared_ptr<Ship::IResource> res;
+    unsigned gen = 0;
+    uint32_t mq = 0;
+};
+E7NameCacheEntry sE7NameCache[1024];
+unsigned sE7NameCacheGen = 0;
+// a change anywhere empties the cache, so it never keeps an unloaded resource alive
+void E7NameCacheSync() {
+    const unsigned gen = g_e7ResourceGen;
+    if (gen == sE7NameCacheGen) {
+        return;
+    }
+    sE7NameCacheGen = gen;
+    for (auto& e : sE7NameCache) {
+        if (e.ptr != nullptr) {
+            e.ptr = nullptr;
+            e.res.reset();
+        }
+    }
+}
+} // namespace
+#endif
+
+a275 16
+#if defined(TARGET_E7) && !defined(E7PROF)
+    char probe;
+    E7NameCacheEntry* e7e = nullptr;
+    uint32_t e7mq = 0;
+    if (path != nullptr && &probe >= g_e7GameStackLo && &probe < g_e7GameStackHi) {
+        E7NameCacheSync();
+        e7mq = ResourceMgr_IsGameMasterQuest();
+        const uintptr_t h = reinterpret_cast<uintptr_t>(path);
+        e7e = &sE7NameCache[((h >> 2) ^ (h >> 12)) & 1023];
+        if (e7e->ptr == path && e7e->gen == g_e7ResourceGen && e7e->mq == e7mq && e7e->res != nullptr &&
+            !e7e->res->IsDirty() &&
+            ((path >= g_e7CodeLo && path < g_e7CodeHi) || strcmp(e7e->path.c_str(), path) == 0)) {
+            return e7e->res;
+        }
+    }
+#endif
+a282 17
+#if defined(TARGET_E7) && !defined(E7PROF)
+    auto e7res = Ship::Context::GetRawInstance()->GetResourceManager()->LoadResource(Path.c_str());
+    if (e7e != nullptr) {
+        if (e7res != nullptr) {
+            e7e->ptr = path;
+            e7e->path = path;
+            e7e->res = e7res;
+            E7NameCacheSync();            // the load may have bumped the generation
+            e7e->gen = g_e7ResourceGen;
+            e7e->mq = e7mq;
+        } else {
+            e7e->ptr = nullptr;
+            e7e->res.reset();
+        }
+    }
+    return e7res;
+#else
+a283 1
+#endif
+a579 104
+#ifdef TARGET_E7
+// Sound fonts pull in every sample they use (4.5 MB in all, ~3 s of the phone's
+// startup). They load on a low-priority thread instead, in the time the menus leave
+// over. A font asked for before its turn is loaded by whoever asks, and
+// E7Fonts_Finish loads what is left before a save file's first scene, so no font is
+// ever loaded in the middle of play.
+// One lock around every font load: two threads loading the same sample would leave
+// one font pointing at the copy that is thrown away.
+#include <atomic>
+#include <mutex>
+#include <thread>
+extern "C" void e7fe_trace(const char* where);
+extern "C" void e7_background_thread_started(void); // e7/qt/main.cpp: lowers its priority
+
+namespace {
+struct E7Font {
+    const char* key;
+    std::string path; // compared too: a freed string's address can come back
+    std::shared_ptr<Ship::IResource> res;
+    SoundFont* font;
+};
+E7Font sE7Fonts[128];
+std::atomic<int> sE7FontCount{ 0 }; // entries never change once counted
+std::mutex sE7FontMutex;
+std::thread sE7FontThread;
+std::atomic<bool> sE7FontStop{ false };
+char** sE7FontPaths = nullptr; // set until the thread starts
+size_t sE7FontPathCount = 0;
+
+SoundFont* E7FindFont(const char* path) {
+    const int n = sE7FontCount.load(std::memory_order_acquire);
+    for (int i = 0; i < n; i++) {
+        if (sE7Fonts[i].key == path && sE7Fonts[i].path == path) {
+            return sE7Fonts[i].font;
+        }
+    }
+    return nullptr;
+}
+} // namespace
+
+extern "C" SoundFont* ResourceMgr_LoadAudioSoundFontByName(const char* path) {
+    if (SoundFont* font = E7FindFont(path)) {
+        return font;
+    }
+    std::lock_guard<std::mutex> lock(sE7FontMutex);
+    if (SoundFont* font = E7FindFont(path)) {
+        return font;
+    }
+    auto res = Ship::Context::GetRawInstance()->GetResourceManager()->LoadResource(path);
+    SoundFont* font = res != nullptr ? (SoundFont*)res->GetRawPointer() : nullptr;
+    const int n = sE7FontCount.load(std::memory_order_relaxed);
+    if (font != nullptr && n < (int)(sizeof(sE7Fonts) / sizeof(sE7Fonts[0]))) {
+        sE7Fonts[n] = E7Font{ path, path, res, font };
+        sE7FontCount.store(n + 1, std::memory_order_release);
+    }
+    return font;
+}
+
+extern "C" void E7Fonts_LoadInBackground(char** paths, size_t count) {
+    sE7FontPaths = paths;
+    sE7FontPathCount = count;
+}
+
+// Started after the first picture: during startup the thread only took file reads and
+// memory traffic from it (4.7.21).
+extern "C" void E7Fonts_Start(void) {
+    if (sE7FontPaths == nullptr) {
+        return;
+    }
+    char** paths = sE7FontPaths;
+    const size_t count = sE7FontPathCount;
+    sE7FontPaths = nullptr;
+    sE7FontThread = std::thread([paths, count]() {
+        e7_background_thread_started();
+        // sound effects, ambience, title, file screen first
+        static const size_t first[] = { 0, 1, 2, 6, 9 };
+        for (size_t id : first) {
+            if (id < count && !sE7FontStop) {
+                ResourceMgr_LoadAudioSoundFontByName(paths[id]);
+            }
+        }
+        for (size_t id = 0; id < count && !sE7FontStop; id++) {
+            ResourceMgr_LoadAudioSoundFontByName(paths[id]);
+        }
+        e7fe_trace("audio: all instruments loaded (background)");
+    });
+}
+
+extern "C" void E7Fonts_Finish(void) {
+    E7Fonts_Start();
+    if (sE7FontThread.joinable()) {
+        e7fe_trace("audio: scene start, waiting for instruments");
+        sE7FontThread.join();
+        e7fe_trace("audio: instruments complete");
+    }
+}
+
+extern "C" void E7Fonts_Stop(void) {
+    sE7FontStop = true;
+    if (sE7FontThread.joinable()) {
+        sE7FontThread.join();
+    }
+}
+#else
+a582 1
+#endif
+file soh/soh/ResourceManagerHelpers.h
+base f328c0f62f508c49f85cb0029e99f40df082bf3cda0eb3d30950a8ca326be733
+result 426f1e204fc5a721906b4555b25a30060bac779c0c14b382fe4446a24bd8edc6
+a60 6
+#ifdef TARGET_E7
+void E7Fonts_LoadInBackground(char** paths, size_t count); // paths[id], kept by the caller
+void E7Fonts_Start(void);                                  // after the first picture
+void E7Fonts_Finish(void);                                 // waits until all are loaded
+void E7Fonts_Stop(void);                                   // the app is closing
+#endif
+file soh/soh/mixer.c
+base 653636c02bd4a100a1c1afccd399c1d641429ea20b1789e9bad6c3fb2a7da606
+result 3512c4e07668b464543745dcb6b3208f5b2fd735acdf1e0d00d53e3c003e1399
+a15 27
+// ARMv6 SIMD (Nokia E7's ARM11): two s16 samples per 32-bit register, with
+// saturating 16-bit adds (qadd16/qsub16), 32x16 multiplies (smlawb/smlawt)
+// and dual 16x16 multiply-accumulates (smlad/smlald). The kernels below give
+// the same bits as the C next to them (e7/mixer_test.c checks that); each
+// falls back to the C for buffers that aren't word aligned.
+#if !defined(__SSE2__) && !defined(_M_AMD64) && !defined(__ARM_NEON) && defined(__ARM_FEATURE_SIMD32) && \
+    defined(__ARM_FEATURE_DSP) && !defined(MIXER_NO_ARMV6)
+#include <arm_acle.h>
+#define HAS_ARMV6 1
+#ifdef MIXER_TEST
+int mixer_armv6_runs; // e7/test/mixer_test.c: the kernels did run
+#define A6_RAN() (mixer_armv6_runs++)
+#else
+#define A6_RAN() ((void)0)
+#endif
+typedef int32_t __attribute__((may_alias)) a6word; // little-endian: low half = first sample
+static inline int a6_aligned(const void* a, const void* b) {
+    return (((uintptr_t)a | (uintptr_t)b) & 3) == 0;
+}
+// (x * v) >> 16 for both s16 lanes of x (v: any 32-bit value), packed again
+static inline uint32_t a6_mulw(int32_t v, int32_t x) {
+    return ((uint32_t)__smlawb(v, x, 0) & 0xffff) | ((uint32_t)__smlawt(v, x, 0) << 16);
+}
+#else
+#define HAS_ARMV6 0
+#endif
+
+a42 1
+    // word aligned for the ARMv6 kernels (which take two samples at a time)
+d46 1
+a46 1
+    } buf __attribute__((aligned(16)));
+a163 26
+#if HAS_ARMV6
+// The ADPCM predictor of each codebook entry as packed s16 pairs for smlad:
+//   acc = (prev2, prev1) . a6_cp[t][j] + sum over m of (ins[2m], ins[2m+1]) . a6_ci[t][j][m]
+// where the ins coefficient is tbl[1][j - k - 1] for k < j, 2048 (<< 11) for
+// k == j and 0 after. Built on first use after the codebook was loaded.
+static int32_t a6_cp[8][8];
+static int32_t a6_ci[8][8][4];
+static uint8_t a6_book_ready; // bit t: entry t is built
+
+static void a6_build_book(int t) {
+    const int16_t(*tbl)[8] = rspa.adpcm_table[t];
+    for (int j = 0; j < 8; j++) {
+        a6_cp[t][j] = (int32_t)((uint32_t)(uint16_t)tbl[0][j] | ((uint32_t)(uint16_t)tbl[1][j] << 16));
+        for (int m = 0; m < 4; m++) {
+            uint16_t c[2];
+            for (int h = 0; h < 2; h++) {
+                const int k = 2 * m + h;
+                c[h] = k < j ? (uint16_t)tbl[1][j - k - 1] : k == j ? 2048 : 0;
+            }
+            a6_ci[t][j][m] = (int32_t)(c[0] | ((uint32_t)c[1] << 16));
+        }
+    }
+    a6_book_ready |= 1 << t;
+}
+#endif
+
+a165 3
+#if HAS_ARMV6
+    a6_book_ready = 0;
+#endif
+a245 24
+#if HAS_ARMV6
+            if (table_index < 8) { // (a bad index makes the C read past the codebook: left to it)
+                union {
+                    int16_t h[8];
+                    a6word w[4];
+                } iv;
+                memcpy(iv.h, ins, sizeof(iv.h));
+                if (!(a6_book_ready & (1 << table_index))) {
+                    a6_build_book(table_index);
+                }
+                const int32_t pp = (int32_t)((uint32_t)(uint16_t)prev2 | ((uint32_t)(uint16_t)prev1 << 16));
+                const int32_t(*ci)[4] = a6_ci[table_index];
+                const int32_t* cp = a6_cp[table_index];
+                A6_RAN();
+                for (j = 0; j < 8; j++) {
+                    int32_t acc = __smlad(pp, cp[j], 0);
+                    for (k = 0; k <= (j >> 1); k++) {
+                        acc = __smlad(iv.w[k], ci[j][k], acc);
+                    }
+                    *out++ = (int16_t)__ssat(acc >> 11, 16);
+                }
+                continue;
+            }
+#endif
+a334 39
+#if HAS_ARMV6
+    if (a6_aligned(in, dry[0]) && a6_aligned(dry[1], wet[0]) && a6_aligned(wet[1], wet[1])) {
+        // negs[] as lane masks: x ^ -1, x ^ -4, x ^ -2 per s16 lane
+        const uint32_t nm0 = neg_left ? 0xffffffffu : 0, nm1 = neg_right ? 0xffffffffu : 0;
+        const uint32_t nm2 = neg_3 ? 0xfffcfffcu : 0, nm3 = neg_2 ? 0xfffefffeu : 0;
+        const a6word* iw = (const a6word*)in;
+        a6word* d0 = (a6word*)dry[0];
+        a6word* d1 = (a6word*)dry[1];
+        a6word* w0 = (a6word*)wet[0];
+        a6word* w1 = (a6word*)wet[1];
+        A6_RAN();
+        do {
+            const int32_t v0 = vols[0], v1 = vols[1], vw = vol_wet;
+            for (int k = 0; k < 4; k++) {
+                const int32_t x = iw[k];
+                const uint32_t s0 = a6_mulw(v0, x) ^ nm0;
+                const uint32_t s1 = a6_mulw(v1, x) ^ nm1;
+                const uint32_t t0 = a6_mulw(vw, (int32_t)(swap_reverb ? s1 : s0)) ^ nm2;
+                const uint32_t t1 = a6_mulw(vw, (int32_t)(swap_reverb ? s0 : s1)) ^ nm3;
+                // the C's order (dry 0, wet 0, dry 1, wet 1), in case buffers overlap
+                d0[k] = __qadd16(d0[k], (int32_t)s0);
+                w0[k] = __qadd16(w0[k], (int32_t)t0);
+                d1[k] = __qadd16(d1[k], (int32_t)s1);
+                w1[k] = __qadd16(w1[k], (int32_t)t1);
+            }
+            iw += 4;
+            d0 += 4;
+            d1 += 4;
+            w0 += 4;
+            w1 += 4;
+            vols[0] += rates[0];
+            vols[1] += rates[1];
+            vol_wet += rate_wet;
+            n -= 8;
+        } while (n > 0);
+        return;
+    }
+#endif
+
+a383 34
+#if HAS_ARMV6
+static int aMixImplARMv6(uint16_t count, int16_t gain, uint16_t in_addr, uint16_t out_addr) {
+    const int nbytes = ROUND_UP_32(ROUND_DOWN_16(count << 4));
+    int16_t* in = BUF_S16(in_addr);
+    int16_t* out = BUF_S16(out_addr);
+    if (!a6_aligned(in, out)) {
+        return 0;
+    }
+    a6word* o = (a6word*)out;
+    const a6word* n = (const a6word*)in;
+    const int words = nbytes / 4;
+    A6_RAN();
+    if (gain == -0x8000) {
+        for (int w = 0; w < words; ++w) {
+            o[w] = __qsub16(o[w], n[w]); // clamp16(out - in) per lane
+        }
+        return 1;
+    }
+    // smlad((in << 16) | out, (gain << 16) | 0x7fff, 0x4000) = out * 0x7fff + in * gain + 0x4000,
+    // which can't overflow: the C's sum, exactly
+    const int32_t k = (int32_t)(((uint32_t)(uint16_t)gain << 16) | 0x7fff);
+    for (int w = 0; w < words; ++w) {
+        const uint32_t ow = (uint32_t)o[w];
+        const uint32_t nw = (uint32_t)n[w];
+        const int32_t lo = (int32_t)((ow & 0xffff) | (nw << 16));
+        const int32_t hi = (int32_t)((ow >> 16) | (nw & 0xffff0000u));
+        const int32_t r0 = __ssat(__smlad(lo, k, 0x4000) >> 15, 16);
+        const int32_t r1 = __ssat(__smlad(hi, k, 0x4000) >> 15, 16);
+        o[w] = (int32_t)(((uint32_t)r0 & 0xffff) | ((uint32_t)r1 << 16));
+    }
+    return 1;
+}
+#endif
+
+a384 5
+#if HAS_ARMV6
+    if (aMixImplARMv6(count, gain, in_addr, out_addr)) {
+        return;
+    }
+#endif
+a565 39
+#if HAS_ARMV6
+        if (a6_aligned(buf, buf)) {
+            // sum_j tmp[i + j] * filter[7 - j] as four dual multiply-accumulates
+            // into 64 bits (smlald); tmp pairs that start at an odd index come
+            // from a copy shifted by one sample
+            union {
+                int16_t h[16];
+                a6word w[8];
+            } t, ts;
+            int32_t fw[4];
+            for (int p = 0; p < 4; p++) {
+                fw[p] = (int32_t)(((uint32_t)(uint16_t)rspa.filter[7 - 2 * p]) |
+                                  ((uint32_t)(uint16_t)rspa.filter[6 - 2 * p] << 16));
+            }
+            memcpy(t.h, tmp, 8 * sizeof(int16_t));
+            A6_RAN();
+            do {
+                memcpy(t.h + 8, buf, 8 * sizeof(int16_t));
+                for (int q = 0; q < 15; q++) {
+                    ts.h[q] = t.h[q + 1];
+                }
+                for (int i = 0; i < 8; i++) {
+                    const a6word* src = (i & 1) ? ts.w + (i >> 1) : t.w + (i >> 1);
+                    int64_t sample = 0x4000; // round term
+                    sample = __smlald(src[0], fw[0], sample);
+                    sample = __smlald(src[1], fw[1], sample);
+                    sample = __smlald(src[2], fw[2], sample);
+                    sample = __smlald(src[3], fw[3], sample);
+                    buf[i] = clamp16((int32_t)(sample >> 15));
+                }
+                memcpy(t.h, t.h + 8, 8 * sizeof(int16_t));
+                buf += 8;
+                count -= 8 * sizeof(int16_t);
+            } while (count > 0);
+            memcpy(tmp, t.h, 8 * sizeof(int16_t));
+        } else
+#endif
+        {
+
+a579 1
+        }
+file soh/soh/resource/importer/AudioSampleFactory.cpp
+base 633113bb81de020f7401b704f2c899ce434088186fce70597083d0498d442f7c
+result 213999609c97d5cabbe2d9294e5edc108893f32fd6e7fa890fbdbf4db432ca22
+d214 2
+a215 2
+    if (audioSample->sample.size != 0) { // 4.5 MB in all: one copy, not a call per byte
+        reader->Read((char*)audioSample->sample.sampleAddr, (int32_t)audioSample->sample.size);
+file soh/src/buffers/heaps.c
+base b760f0c390e0357bc6360fdc0d81a5fe4eab6b172243fd9c6399ceca2671d0a6
+result e1b65e40fae36d3c6930b5111ca719bb7900018b2e9854346d18cfbe3efaa40b
+d3 1
+a3 1
+#if !defined(__APPLE__) && !defined(__OpenBSD__) && !defined(TARGET_E7)
+a14 12
+#ifdef TARGET_E7
+// Open C has neither memalign nor a usable posix_memalign: over-allocate and
+// align by hand, keeping the blocks malloc returned for Heaps_Free
+static void* sAudioHeapBlock;
+static void* sSystemHeapBlock;
+
+static u8* E7_AlignedAlloc(size_t size, void** block) {
+    *block = malloc(size + 0x10);
+    return *block != NULL ? (u8*)(((uintptr_t)*block + 0xF) & ~(uintptr_t)0xF) : NULL;
+}
+#endif
+
+d16 1
+a16 4
+#ifdef TARGET_E7
+    gAudioHeap = E7_AlignedAlloc(AUDIO_HEAP_SIZE, &sAudioHeapBlock);
+    gSystemHeap = E7_AlignedAlloc(SYSTEM_HEAP_SIZE, &sSystemHeapBlock);
+#elif defined(_MSC_VER)
+d34 1
+a34 4
+#ifdef TARGET_E7
+    free(sAudioHeapBlock);
+    free(sSystemHeapBlock);
+#elif defined(_MSC_VER)
+file soh/src/code/audio_load.c
+base daf736156eb2880fe1616c35d7f8461c786f9f065e53c8576459c6cf70eb3267
+result 72e7b5d6b2ee1ad8baafda69af80db358b4288cf1aceb5851586f368f3a06107
+a1339 4
+#ifdef TARGET_E7
+    extern void e7fe_trace(const char* where);
+    e7fe_trace("audio: heap ready");
+#endif
+a1363 3
+#ifdef TARGET_E7
+    e7fe_trace("audio: sequences loaded");
+#endif
+a1371 32
+#ifdef TARGET_E7
+    // The file names start with the font's index ("audio/fonts/15_Kokiri_Forest"), so
+    // the map needs no loading. Any name that doesn't fit: load them all here.
+    int e7Named = 0;
+    for (int i = 0; i < fntListSize; i++) {
+        const char* slash = strrchr(fntList[i], '/');
+        const char* n = slash != NULL ? slash + 1 : fntList[i];
+        if (n[0] < '0' || n[0] > '9' || n[1] < '0' || n[1] > '9' || n[2] != '_') {
+            break;
+        }
+        const int id = (n[0] - '0') * 10 + (n[1] - '0');
+        if (id >= fntListSize || fontMap[id] != NULL) {
+            break;
+        }
+        fontMap[id] = strdup(fntList[i]);
+        e7Named++;
+    }
+    if (e7Named == fntListSize) {
+        if (fntListSize > 0) {
+            E7Fonts_LoadInBackground(fontMap, fntListSize);
+        }
+    } else {
+        for (int i = 0; i < fntListSize; i++) {
+            free(fontMap[i]);
+            fontMap[i] = NULL;
+        }
+        for (int i = 0; i < fntListSize; i++) {
+            SoundFont* sf = ResourceMgr_LoadAudioSoundFontByName(fntList[i]);
+            fontMap[sf->fntIndex] = strdup(fntList[i]);
+        }
+    }
+#else
+a1375 1
+#endif
+a1381 3
+#ifdef TARGET_E7
+    e7fe_trace("audio: instruments listed");
+#endif
+file soh/src/code/graph.c
+base ef39247153d1e33bf3498c2630c85fa73590db37b023a8849dd87fe743e0147c
+result 1b2e0617e11452bd583e0eccad135732b79d93a1b568618601b995bae01a211f
+a16 5
+#if defined(TARGET_E7) && !defined(E7PROF)
+#include "../../../e7/e7_frontend.h"
+#include "../../../e7/e7_timing.h"
+#endif
+
+a467 3
+#if defined(TARGET_E7) && !defined(E7PROF)
+        e7fe_trace("game state: init");
+#endif
+a468 3
+#if defined(TARGET_E7) && !defined(E7PROF)
+        e7fe_trace("game state: ready");
+#endif
+a475 4
+#if defined(TARGET_E7) && !defined(E7PROF)
+            e7fe_trace("frame: begin");
+            e7t_mark(E7T_MARK_FRAME);
+#endif
+a486 3
+#if defined(TARGET_E7) && !defined(E7PROF)
+            e7fe_trace("frame: game logic done");
+#endif
+file soh/src/code/main.c
+base e4d4df4e30322952fd0e6b8bc4c71255a665a7b6e90aef0da3ed8fffc5e1d47e
+result d442b5098ff190ae73788ac434c30efcecf8c5af5f6eedcfe863cc16206b59d8
+a13 4
+#ifdef TARGET_E7
+extern void e7fe_trace(const char* where);
+#endif
+
+a68 3
+#ifdef TARGET_E7
+    e7fe_trace("main: before heaps");
+#endif
+a130 3
+#ifdef TARGET_E7
+    e7fe_trace("main: before audio");
+#endif
+a132 3
+#ifdef TARGET_E7
+    e7fe_trace("main: audio ready");
+#endif
+file soh/src/code/z_message_PAL.c
+base bf3679c2929990d4241a884353c7c6df27e6c6e8c080e94fa3a052d9ee3dcc54
+result 5fcaac623f86175cb847a7976ae26e71275f95a06e7e3c48f240d7424816114c
+d612 1
+a612 8
+#ifdef TARGET_E7
+    // the buffer holds the name of a resource whose picture never changes: sending
+    // it to the GPU again every frame made the phone wait
+    if (!ResourceMgr_OTRSigCheck((char*)iconTexture))
+#endif
+    {
+        gSPInvalidateTexCache(gfx++, iconTexture);
+    }
+a2238 21
+#ifdef TARGET_E7
+// E7: while the keyboard is in use, the button glyphs in the text (font chars
+// 0x9F A .. 0xA8 C-Right) become the labels of the keys bound to them
+int e7fe_button_label(const char* action, char* out, int max);
+static s32 E7_ButtonLabel(u8 glyph, char* out) {
+    static const char* sActions[] = { "a", "b", NULL, "l", "r", "z", "cup", "cdown", "cleft", "cright" };
+    const char* action = (glyph >= 0x9F && glyph <= 0xA8) ? sActions[glyph - 0x9F] : NULL;
+    s32 n;
+    if (action == NULL) {
+        return 0;
+    }
+    n = e7fe_button_label(action, out, 6);
+    for (s32 k = 0; k < n; k++) {
+        if (out[k] < ' ' || out[k] > '~') {
+            return 0;
+        }
+    }
+    return n;
+}
+#endif
+
+a2239 3
+#ifdef TARGET_E7
+    char e7Label[8];
+#endif
+a2670 10
+#ifdef TARGET_E7
+            } else if (temp_s2 >= 0x9F && temp_s2 <= 0xA8 && decodedBufPos < 190 &&
+                       E7_ButtonLabel(temp_s2, e7Label) > 0) {
+                for (s32 k = 0; e7Label[k] != '\0'; k++) {
+                    Font_LoadChar(font, e7Label[k] - ' ', charTexIdx);
+                    charTexIdx += FONT_CHAR_TEX_SIZE;
+                    msgCtx->msgBufDecoded[decodedBufPos++] = e7Label[k];
+                }
+                decodedBufPos--;
+#endif
+d3082 1
+a3082 7
+#ifdef TARGET_E7
+    // see Message_DrawTextboxIcon
+    if (!ResourceMgr_OTRSigCheck((char*)msgCtx->textboxSegment))
+#endif
+    {
+        gSPInvalidateTexCache(gfx++, msgCtx->textboxSegment);
+    }
+file soh/src/code/z_play.c
+base 54dd7a15388a26dd8b3002aa65f56f3f388c65758497ac184dfa8095245e50c7
+result d97f481cebb6ec2127f45f36e4750b5359c0c4934bbb1b281ef16eea476bb118
+a19 11
+#ifdef E7PROF
+// section markers for the qemu instruction-count profile (e7/prof)
+void e7prof_mark_game_begin(void);
+void e7prof_mark_game_end(void);
+void e7prof_mark_dl_begin(void);
+void e7prof_mark_dl_end(void);
+#define E7PROF_MARK(n) e7prof_mark_##n()
+#else
+#define E7PROF_MARK(n)
+#endif
+
+a368 14
+#ifdef TARGET_E7
+    if (gSaveContext.fileNum != 0xFF && gSaveContext.gameMode == GAMEMODE_NORMAL) {
+        E7Fonts_Finish(); // not while playing
+    }
+    {
+        // likewise the graphics programs (interpreter.cpp E7WarmShaders)
+        extern volatile int g_e7WarmBudgetMs;
+        static u8 e7InGame = false;
+        const u8 save = gSaveContext.fileNum != 0xFF && gSaveContext.gameMode == GAMEMODE_NORMAL;
+        g_e7WarmBudgetMs = save && !e7InGame ? 3000 : 1000;
+        e7InGame |= save;
+    }
+#endif
+
+a1680 1
+        E7PROF_MARK(game_begin);
+a1681 1
+        E7PROF_MARK(game_end);
+a1685 1
+    E7PROF_MARK(dl_begin);
+a1688 1
+    E7PROF_MARK(dl_end);
+file soh/src/overlays/gamestates/ovl_file_choose/z_file_choose.c
+base 5e085e1bb2ab16a244e1875d006948f963144c220d711142f1fa6a6993466e2f
+result 90ca23ba4cc46e80772df075671805bd8fd230d5e0f495839eadc94aabf18e4b
+a2917 4
+#ifdef TARGET_E7
+int e7fe_button_label(const char* action, char* out, int max);
+#endif
+
+a3082 25
+#ifdef TARGET_E7
+    // E7: with the keyboard in use, "A-Decide B-Cancel" names the bound keys
+    char e7A[8], e7B[8], e7Line[48];
+    bool e7Keys = gSaveContext.language == LANGUAGE_ENG && e7fe_button_label("a", e7A, 6) > 0 &&
+                  e7fe_button_label("b", e7B, 6) > 0;
+    if (e7Keys && ((this->configMode <= CM_NAME_ENTRY_TO_MAIN) || (this->configMode >= CM_UNUSED_DELAY))) {
+        // the same size as the original texture's lettering, drawn twice 1 px
+        // apart to match its bold strokes
+        const float scale = 1.0f;
+        float w = 1;
+        s16 x;
+        snprintf(e7Line, sizeof(e7Line), "%s-Decide / %s-Cancel", e7A, e7B);
+        for (const char* c = e7Line; *c; c++) {
+            w += Ship_GetCharFontWidth(*c) * (R_TEXT_CHAR_SCALE / 100.0f) * scale;
+        }
+        // the texture's letters are lit toward white by its combiner: halfway there
+        const u8 r = (helpTextColor.r + 255) / 2, g = (helpTextColor.g + 255) / 2, b = (helpTextColor.b + 255) / 2;
+        x = (s16)(SCREEN_WIDTH / 2 - w / 2);
+        // drop shadow under the bold strokes (the built-in 1 px one is covered by the second pass)
+        Interface_DrawTextLine(this->state.gfxCtx, e7Line, x + 1, 204, 0, 0, 0, this->controlsAlpha, scale, 0);
+        Interface_DrawTextLine(this->state.gfxCtx, e7Line, x + 2, 204, 0, 0, 0, this->controlsAlpha, scale, 0);
+        Interface_DrawTextLine(this->state.gfxCtx, e7Line, x, 203, r, g, b, this->controlsAlpha, scale, 0);
+        Interface_DrawTextLine(this->state.gfxCtx, e7Line, x + 1, 203, r, g, b, this->controlsAlpha, scale, 0);
+    } else
+#endif
+file soh/src/overlays/gamestates/ovl_file_choose/z_file_nameset_NES.c
+base 49a5f47d6e059473febd973863834d3a24233eab52ec7d810a05bc522528456b
+result 4d7a30f3c7bf3d57e0447ab8d5e8f0d0fb0e5fee5b906562377ba60ba43acb1a
+d532 1
+a532 2
+        // E7 port: Start jumps to END, and confirms the name when already there
+        if (CHECK_BTN_ALL(input->press.button, BTN_START) && !((this->kbdY == 5) && (this->kbdX == 4))) {
+d647 1
+a647 1
+                } else if (CHECK_BTN_ANY(input->press.button, BTN_A | BTN_START)) {
+file soh/src/overlays/gamestates/ovl_file_choose/z_file_nameset_PAL.c
+base 1cfcca5563c62821c35cd1061d197d2b18c8dbccff7c4cdcc1ecf8cf2f978020
+result 79ab3b35bda96e04b930d3f91302dbf83238e33d8809f936264ddb13e337db04
+d359 1
+a359 2
+        // E7 port: Start jumps to END, and confirms the name when already there
+        if (CHECK_BTN_ALL(input->press.button, BTN_START) && !((this->kbdY == 5) && (this->kbdX == 4))) {
+d419 1
+a419 1
+                } else if (CHECK_BTN_ANY(input->press.button, BTN_A | BTN_START) && (this->charPage != this->kbdButton)) {

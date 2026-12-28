@@ -1,0 +1,12 @@
+title = "The Legend of Zelda: Ocarina of Time"
+needs = "your own ROM"
+
+[[tree]]
+dest = "sources/Shipwright"
+changes = "upstream.delta"
+license = "only our own lines are stored; the original has no licence (see LICENSING.md)"
+files = "files"
+nested = ["libultraship", "torch"]
+[tree.sub."libultraship"]
+changes = "libultraship.patch"
+license = "MIT"

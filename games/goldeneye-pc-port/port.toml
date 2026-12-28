@@ -1,0 +1,8 @@
+title = "GoldenEye 007"
+needs = "your own ROM"
+
+[[tree]]
+dest = "sources/goldeneye-pc-port"
+changes = "upstream.delta"
+license = "only our own lines are stored; the original has no licence (see LICENSING.md)"
+files = "files"

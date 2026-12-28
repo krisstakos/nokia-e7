@@ -1,0 +1,1291 @@
+Changes to https://github.com/sm64pc/sm64ex.git for the Nokia E7.
+Base commit: d7ca2c04364a6dd0dac58b47151e04e26887e6f0
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: only our own lines are stored; the original has no licence (see LICENSING.md)
+
+file Makefile
+base 56b67d1e5b577c6132f69d3e7296ea7311fda5eeaa94fdb882096eb5fe650540
+result ebe89e2f7a8d7f0135ed9691cf703fb07c29cff06013e68b7928bb54a2959546
+a59 37
+# Nokia E7 / Symbian^3: build the game as a static library (libsm64.a) with
+# arm-none-symbianelf-gcc; the Qt frontend in games/sm64 links it into the .exe.
+TARGET_SYMBIAN ?= 0
+SYMBIAN_EPOC32 ?= /opt/symbian/sdk/epoc32
+SYMBIAN_GCC ?= /opt/symbian/gcc
+
+ifeq ($(TARGET_SYMBIAN),1)
+  RENDER_API := GL
+  # free camera: drag-to-look on the touch screen
+  BETTERCAMERA := 1
+  WINDOW_API := E7
+  AUDIO_API := E7
+  CONTROLLER_API := E7
+  NO_PIE := 0
+endif
+
+# E7_RENDERER=1: src/pc/e7/gfx_e7.c; 0: the stock gfx_pc.c + gfx_opengl.c
+E7_RENDERER ?= 1
+
+# Workload profiling for the E7 (games/sm64/prof): same game code and E7
+# backends, same ARMv6+VFP code generation, but built with arm-linux-gnueabi
+# for qemu-arm, and with a counting renderer instead of GLES2.
+TARGET_E7PROF ?= 0
+# E7PROF_HOST=1: the same for this PC, with real GLES2 (prof/pix.sh, picture checks)
+E7PROF_HOST ?= 0
+ifeq ($(TARGET_E7PROF),1)
+  ifeq ($(E7_RENDERER)$(E7PROF_HOST),00)
+    RENDER_API := COUNT
+  else
+    RENDER_API := GL
+  endif
+  WINDOW_API := E7
+  AUDIO_API := E7
+  CONTROLLER_API := E7
+  NO_PIE := 0
+endif
+
+a220 13
+ifeq ($(TARGET_SYMBIAN),1)
+      VERSION_CFLAGS += -DUSE_GLES -DTARGET_SYMBIAN
+else ifeq ($(TARGET_E7PROF),1)
+      VERSION_CFLAGS += -DTARGET_SYMBIAN -DTARGET_E7PROF -DUSE_GLES
+endif
+ifneq ($(TARGET_SYMBIAN)$(TARGET_E7PROF),00)
+  ifeq ($(E7_RENDERER),1)
+      VERSION_CFLAGS += -DE7_RENDERER
+  else
+      VERSION_CFLAGS += -DMIXER_NO_ARMV6
+  endif
+endif
+
+a283 4
+else ifeq ($(TARGET_SYMBIAN),1)
+  BUILD_DIR := $(BUILD_DIR_BASE)/$(VERSION)_symbian
+else ifeq ($(TARGET_E7PROF),1)
+  BUILD_DIR := $(BUILD_DIR_BASE)/$(VERSION)_e7prof$(if $(filter 1,$(E7PROF_HOST)),host)$(if $(filter 0,$(E7_RENDERER)),old)
+a304 4
+ifneq ($(TARGET_SYMBIAN)$(TARGET_E7PROF),00)
+  EXE := $(BUILD_DIR)/libsm64.a
+endif
+
+a322 4
+ifneq ($(TARGET_SYMBIAN)$(TARGET_E7PROF),00)
+  SRC_DIRS += src/pc/e7
+endif
+
+a342 12
+# Nokia E7: ARM1136 @ 680 MHz with VFPv2. softfp keeps the soft-float calling
+# convention of Symbian/Qt while using hardware floating point.
+ifneq ($(TARGET_SYMBIAN)$(TARGET_E7PROF),00)
+  OPT_FLAGS := -O2 -march=armv6 -mfpu=vfp -mfloat-abi=softfp -marm -mthumb-interwork -fsigned-char
+  ifeq ($(E7PROF_HOST),1)
+    OPT_FLAGS := -O2 -fsigned-char
+  endif
+  ifeq ($(DEBUG),1)
+    OPT_FLAGS += -g
+  endif
+endif
+
+a469 25
+  ifeq ($(TARGET_SYMBIAN),1)
+    # set only now: the tools build above must use the host compiler
+    CROSS := $(SYMBIAN_GCC)/bin/arm-none-symbianelf-
+    CC := $(CROSS)gcc
+    CXX := $(CROSS)g++
+    AR := $(CROSS)ar
+    AS := $(CROSS)as
+    # Open C (POSIX) headers + Symbian defines, as qmake's symbian-gcce spec
+    PLATFORM_CFLAGS := -std=gnu11 -nostdinc \
+      -include /opt/symbian/qt/mkspecs/common/symbian/symbianincludes.h \
+      --include=$(SYMBIAN_EPOC32)/include/gcce/gcce.h \
+      -D__SYMBIAN32__ -D__GCCE__ -D__EPOC32__ -D__MARM__ -D__EABI__ \
+      -D__MARM_ARMV5__ -D__MARM_INTERWORK__ -D__EXE__ -D__SUPPORT_CPP_EXCEPTIONS__ \
+      -I$(SYMBIAN_EPOC32)/include/stdapis -I$(SYMBIAN_EPOC32)/include -I$(SYMBIAN_EPOC32)/include/variant \
+      -I$(SYMBIAN_GCC)/lib/gcc/arm-none-symbianelf/14.2.0/include \
+      -Wno-comment
+  endif
+  ifeq ($(TARGET_E7PROF),1)
+    CROSS := $(if $(filter 1,$(E7PROF_HOST)),,arm-linux-gnueabi-)
+    CC := $(CROSS)gcc
+    CXX := $(CROSS)g++
+    AR := $(CROSS)ar
+    AS := $(CROSS)as
+    PLATFORM_CFLAGS := -std=gnu11 -Wno-comment
+  endif
+a666 3
+else ifneq ($(TARGET_SYMBIAN)$(TARGET_E7PROF),00)
+  LDFLAGS :=
+
+a1033 4
+ifneq ($(TARGET_SYMBIAN)$(TARGET_E7PROF),00)
+	@rm -f $@
+	$(AR) rcs $@ $(O_FILES) $(SOUND_OBJ_FILES) $(ULTRA_O_FILES) $(GODDARD_O_FILES)
+else
+a1034 1
+endif
+file include/text_options_strings.h.in
+base bc2aa9491410680cf0d86b8e7cba864259905fd5c9ded81eb25c1e43284e4071
+result c3858bc726f53b75d5080b7f3747910164509a1a253092e93fbcddf1e91e68b9
+a57 5
+#define TEXT_OPT_TOUCH     _("TOUCH CONTROLS")
+#define TEXT_OPT_KEYGUIDE  _("KEY GUIDE")
+#define TEXT_OPT_TOUCHEDIT _("EDIT TOUCH LAYOUT")
+#define TEXT_OPT_VIBRA     _("VIBRATION")
+#define TEXT_OPT_VIBSTR    _("VIBRATION STRENGTH")
+a75 14
+#define TEXT_E7_BIND_A        _("JUMP - A")
+#define TEXT_E7_BIND_B        _("PUNCH, READ - B")
+#define TEXT_E7_BIND_START    _("PAUSE - START")
+#define TEXT_E7_BIND_L        _("CENTER CAMERA - L")
+#define TEXT_E7_BIND_R        _("CAMERA ZOOM - R")
+#define TEXT_E7_BIND_Z        _("CROUCH, POUND - Z")
+#define TEXT_E7_BIND_C_UP     _("LOOK UP - C")
+#define TEXT_E7_BIND_C_DOWN   _("LOOK DOWN - C")
+#define TEXT_E7_BIND_C_LEFT   _("TURN LEFT - C")
+#define TEXT_E7_BIND_C_RIGHT  _("TURN RIGHT - C")
+#define TEXT_E7_BIND_UP       _("MOVE FORWARD")
+#define TEXT_E7_BIND_DOWN     _("MOVE BACK")
+#define TEXT_E7_BIND_LEFT     _("MOVE LEFT")
+#define TEXT_E7_BIND_RIGHT    _("MOVE RIGHT")
+a121 5
+#define TEXT_OPT_TOUCH     _("Touch Controls")
+#define TEXT_OPT_KEYGUIDE  _("Key Guide")
+#define TEXT_OPT_TOUCHEDIT _("Edit Touch Layout")
+#define TEXT_OPT_VIBRA     _("Vibration")
+#define TEXT_OPT_VIBSTR    _("Vibration Strength")
+a139 14
+#define TEXT_E7_BIND_A        _("Jump - A")
+#define TEXT_E7_BIND_B        _("Punch, Read - B")
+#define TEXT_E7_BIND_START    _("Pause - Start")
+#define TEXT_E7_BIND_L        _("Center Camera - L")
+#define TEXT_E7_BIND_R        _("Camera Zoom - R")
+#define TEXT_E7_BIND_Z        _("Crouch, Pound - Z")
+#define TEXT_E7_BIND_C_UP     _("Look Up - C")
+#define TEXT_E7_BIND_C_DOWN   _("Look Down - C")
+#define TEXT_E7_BIND_C_LEFT   _("Turn Left - C")
+#define TEXT_E7_BIND_C_RIGHT  _("Turn Right - C")
+#define TEXT_E7_BIND_UP       _("Move Forward")
+#define TEXT_E7_BIND_DOWN     _("Move Back")
+#define TEXT_E7_BIND_LEFT     _("Move Left")
+#define TEXT_E7_BIND_RIGHT    _("Move Right")
+file src/game/ingame_menu.c
+base 56d47fa7a1038f86771254beecd17aba48a88251188999f3fe7642186e3f7b19
+result 55366e706c4e21a9f4f8b0c0d750980ee6a5616903f71f029b073209152a459f
+a32 3
+#ifdef TARGET_SYMBIAN
+#include "pc/e7/e7_ui.h"
+#endif
+a377 13
+#ifdef TARGET_SYMBIAN
+/* E7: drawn width of the key label replacing the button glyph at s (and how
+ * many glyph bytes it replaces), or -1 when the glyph stays */
+static s32 e7_label_width(const u8 *s, s32 *skip) {
+    u8 lab[12];
+    const s32 n = e7_button_glyph_label(s, lab, sizeof(lab), skip);
+    s32 w = 0;
+    if (n <= 0) return -1;
+    for (s32 k = 0; k < n; k++) w += gDialogCharWidths[lab[k]];
+    return w;
+}
+#endif
+
+a507 15
+#ifdef TARGET_SYMBIAN
+                {   /* E7: a button glyph -> the bound key's name (keys in use) */
+                    u8 e7Lab[12];
+                    s32 e7Skip;
+                    const s32 e7N = e7_button_glyph_label(&str[strPos], e7Lab, sizeof(e7Lab), &e7Skip);
+                    if (e7N > 0) {
+                        for (s32 k = 0; k < e7N; k++) {
+                            render_generic_char(e7Lab[k]);
+                            create_dl_translation_matrix(MENU_MTX_NOPUSH, (f32)(gDialogCharWidths[e7Lab[k]]), 0.0f, 0.0f);
+                        }
+                        strPos += e7Skip - 1;
+                        break;
+                    }
+                }
+#endif
+a792 9
+#ifdef TARGET_SYMBIAN
+        s32 e7Skip;
+        const s32 e7W = e7_label_width(&str[strPos], &e7Skip);
+        if (e7W >= 0) {
+            spacesWidth += e7W;
+            strPos += e7Skip;
+            continue;
+        }
+#endif
+a829 9
+#ifdef TARGET_SYMBIAN
+        s32 e7Skip;
+        const s32 e7W = e7_label_width(&str[strPos], &e7Skip);
+        if (e7W >= 0) {
+            width += e7W;
+            strPos += e7Skip;
+            continue;
+        }
+#endif
+a963 40
+#ifdef TARGET_SYMBIAN
+/* ---- E7: bigger, tappable 2D menus (see pc/e7/e7_ui.h) ---- */
+
+void e7_ui_scale_map(s8 pushOp, f32 sx, f32 sy, f32 dx, f32 dy, f32 s) {
+    /* vertices see the last matrix first: T(-s), then S, then T(d) */
+    create_dl_translation_matrix(pushOp, dx, dy, 0);
+    create_dl_scale_matrix(MENU_MTX_NOPUSH, s, s, 1.0f);
+    create_dl_translation_matrix(MENU_MTX_NOPUSH, -sx, -sy, 0);
+}
+
+static s32 e7_clampi(s32 v, s32 lo, s32 hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+void e7_ui_scissor_mapped(s32 x1, s32 y1, s32 x2, s32 y2,
+                          f32 sx, f32 sy, f32 dx, f32 dy, f32 s) {
+    /* x as in menu space; y top-down, so the pivots flip */
+    const f32 tsy = SCREEN_HEIGHT - sy, tdy = SCREEN_HEIGHT - dy;
+    gDPSetScissor(gDisplayListHead++, G_SC_NON_INTERLACE,
+                  e7_clampi(dx + (x1 - sx) * s, 0, SCREEN_WIDTH),
+                  e7_clampi(tdy + (y1 - tsy) * s, 0, SCREEN_HEIGHT),
+                  e7_clampi(dx + (x2 - sx) * s, 0, SCREEN_WIDTH),
+                  e7_clampi(tdy + (y2 - tsy) * s, 0, SCREEN_HEIGHT));
+}
+
+static f32 e7_clampf(f32 v, f32 lo, f32 hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+/* dialog box: layout-space centre and where (bigger) it is drawn instead */
+static f32 sE7DiagSX, sE7DiagSY, sE7DiagDX, sE7DiagDY;
+
+static void e7_dialog_layout(struct DialogEntry *dialog) {
+    const f32 s = E7_UI_SCALE_DIALOG;
+    const f32 w = 130.0f * 1.1f;
+    const f32 h = 80.0f * ((f32) dialog->linesPerBox / Y_VAL2 + 0.1f);
+    sE7DiagSX = dialog->leftOffset + X_VAL1 + w / 2;
+    sE7DiagSY = dialog->width + Y_VAL1 - h / 2;
+    /* keep the grown box on screen */
+    sE7DiagDX = e7_clampf(sE7DiagSX, w * s / 2 + 4, SCREEN_WIDTH - w * s / 2 - 4);
+    sE7DiagDY = e7_clampf(sE7DiagSY, h * s / 2 + 4, SCREEN_HEIGHT - h * s / 2 - 4);
+}
+#endif
+
+a966 4
+#ifdef TARGET_SYMBIAN
+    e7_dialog_layout(dialog);
+    e7_ui_scale_map(MENU_MTX_NOPUSH, sE7DiagSX, sE7DiagSY, sE7DiagDX, sE7DiagDY, E7_UI_SCALE_DIALOG);
+#endif
+a1423 16
+#ifdef TARGET_SYMBIAN
+                    /* E7: a button glyph -> the bound key's name (keys in use) */
+                    u8 e7Lab[12];
+                    s32 e7Skip;
+                    const s32 e7N = e7_button_glyph_label(&str[strIdx], e7Lab, sizeof(e7Lab), &e7Skip);
+                    if (e7N > 0) {
+                        for (s32 k = 0; k < e7N; k++) {
+                            render_generic_char(e7Lab[k]);
+                            create_dl_translation_matrix(MENU_MTX_NOPUSH, (f32)(gDialogCharWidths[e7Lab[k]]), 0, 0);
+                        }
+                        strIdx += e7Skip - 1;
+                        xMatrix = 1;
+                        linePos += e7N;
+                        break;
+                    }
+#endif
+a1813 15
+#ifdef TARGET_SYMBIAN
+    /* Yes/No question: a tap on either half picks that answer; the tap is
+     * left unconsumed, so the touch controller then presses A */
+    if (gDialogBoxState == DIALOG_STATE_VERTICAL && gLastDialogPageStrPos == -1
+        && gLastDialogResponse == 1) {
+        f32 mx, my;
+        if (e7_touch_peek_tap(&mx, &my)) {
+            mx = e7_ui_unmap(mx, sE7DiagSX, sE7DiagDX, E7_UI_SCALE_DIALOG) - dialog->leftOffset;
+            gDialogLineNum = (mx < 2 * X_VAL4_1 - X_VAL4_2) ? 1 : 2;
+        }
+    }
+    e7_ui_scissor_mapped(0, ensure_nonnegative(DIAG_VAL2 - dialog->width), SCREEN_WIDTH,
+                         ensure_nonnegative(240 + ((dialog->linesPerBox * 80) / DIAG_VAL4) - dialog->width),
+                         sE7DiagSX, sE7DiagSY, sE7DiagDX, sE7DiagDY, E7_UI_SCALE_DIALOG);
+#else
+a1823 1
+#endif /* TARGET_SYMBIAN */
+a2397 20
+#ifdef TARGET_SYMBIAN
+    /* bigger, around the middle of the block; a tap on Continue / Exit
+     * Course picks it and presses A, on the camera line just selects it */
+    const f32 e7cx = x + 50, e7cy = y - 15;
+    {
+        f32 mx, my;
+        if (e7_touch_peek_tap(&mx, &my)) {
+            mx = e7_ui_unmap(mx, e7cx, e7cx, E7_UI_SCALE_PAUSE);
+            my = e7_ui_unmap(my, e7cy, e7cy, E7_UI_SCALE_PAUSE);
+            if (mx > x - 20 && mx < x + 150 && my < y + 12 && my > y - 42) {
+                index[0] = (my > y - 8) ? 1 : (my > y - 24) ? 2 : 3;
+                if (index[0] != 3) e7_touch_press_next(A_BUTTON);
+                play_sound(SOUND_MENU_CHANGE_SELECT, gDefaultSoundArgs);
+                e7_touch_consume_tap();
+            }
+        }
+    }
+    e7_ui_scale_map(MENU_MTX_PUSH, e7cx, e7cy, e7cx, e7cy, E7_UI_SCALE_PAUSE);
+#endif
+
+a2415 3
+#ifdef TARGET_SYMBIAN
+    gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);
+#endif
+file src/game/level_update.c
+base 303147c14803a2179cb65ae23a53845276d26910d8f41fb294d88eb80380b6f7
+result ac305c79ea387dca23a90fa281ea74ebe6143fd8ca6c7398283cff2b1dd7e554
+a1204 9
+#ifdef TARGET_SYMBIAN
+                    /* E7: a new file is written as soon as play starts (the
+                     * intro above was already picked), so quitting before the
+                     * first star doesn't leave it "NEW" with the intro again */
+                    if (!save_file_exists(gCurrSaveFileNum - 1)) {
+                        save_file_set_flags(0);
+                        save_file_do_save(gCurrSaveFileNum - 1);
+                    }
+#endif
+file src/game/options_menu.c
+base e2a8ec08b9841444016dc976c7af2b3e79f13627c1c1488b11b5a538e6efe01b
+result b614270488081a76a8d41e8551bfb9a3ce0664cff69d5313cfbde28b7aff0d1a
+a23 7
+#ifdef TARGET_SYMBIAN
+#include <string.h>
+#include "pc/e7/e7_ui.h"
+#include "gfx_dimensions.h"
+/* ingame_menu.c, not in its header */
+void create_dl_scale_matrix(s8 pushOp, f32 x, f32 y, f32 z);
+#endif
+a112 17
+#ifdef TARGET_SYMBIAN
+    /* E7: name the rows after what they do, the N64 button in brackets */
+    { TEXT_E7_BIND_A },
+    { TEXT_E7_BIND_B },
+    { TEXT_E7_BIND_START },
+    { TEXT_E7_BIND_L },
+    { TEXT_E7_BIND_R },
+    { TEXT_E7_BIND_Z },
+    { TEXT_E7_BIND_C_UP },
+    { TEXT_E7_BIND_C_DOWN },
+    { TEXT_E7_BIND_C_LEFT },
+    { TEXT_E7_BIND_C_RIGHT },
+    { TEXT_E7_BIND_UP },
+    { TEXT_E7_BIND_DOWN },
+    { TEXT_E7_BIND_LEFT },
+    { TEXT_E7_BIND_RIGHT },
+#else
+a126 1
+#endif
+a133 1
+#ifndef E7_RENDERER /* three-point: 3 texture reads a pixel, too slow for the E7 */
+a134 1
+#endif
+a237 25
+#ifdef TARGET_SYMBIAN
+static const u8 optsTouchStr[][32] = { { TEXT_OPT_TOUCH }, { TEXT_OPT_KEYGUIDE }, { TEXT_OPT_TOUCHEDIT },
+                                       { TEXT_OPT_VIBRA }, { TEXT_OPT_VIBSTR } };
+
+/* Options > Controls > Edit Touch Layout: close the menu (the game stays
+ * paused) and hand the screen to the touch layout editor */
+static void optmenu_act_touchedit(UNUSED struct Option *self, s32 arg) {
+    if (arg) return;
+    optmenu_toggle();
+    e7_touch_edit_begin();
+}
+
+/* Options > Key Guide: a page listing what each key does (optmenu_draw) */
+static bool optmenu_keyguide = false;
+static void optmenu_act_keyguide(UNUSED struct Option *self, s32 arg) {
+    if (!arg) optmenu_keyguide = true;
+}
+/* order matches configTouchControls: 0 auto, 1 always, 2 off */
+static const u8 *touchChoices[] = {
+    optsVideoStr[6],    /* Auto */
+    toggleStr[1],       /* Enabled */
+    toggleStr[0],       /* Disabled */
+};
+#endif
+
+a238 4
+#ifdef TARGET_SYMBIAN
+    DEF_OPT_CHOICE( optsTouchStr[0], &configTouchControls, touchChoices ),
+    DEF_OPT_BUTTON( optsTouchStr[2], optmenu_act_touchedit ),
+#endif
+a255 5
+#ifdef TARGET_SYMBIAN
+    /* the phone's vibration motor plays the game's rumble */
+    DEF_OPT_TOGGLE( optsTouchStr[3], &configVibration ),
+    DEF_OPT_SCROLL( optsTouchStr[4], &configRumbleStrength, 10, 100, 10 ),
+#else
+a256 1
+#endif
+a300 4
+#ifdef TARGET_SYMBIAN
+    DEF_OPT_BUTTON ( optsTouchStr[1], optmenu_act_keyguide ),
+    DEF_OPT_BUTTON ( optsTouchStr[2], optmenu_act_touchedit ),
+#endif
+a337 112
+#ifdef TARGET_SYMBIAN
+/* E7 keyboard scancodes (see configfile.c defaults) -> names in the menu font */
+static const struct { u16 code; const char *name; } e7KeyNames[] = {
+    { 0x10, "Q" }, { 0x11, "W" }, { 0x12, "E" }, { 0x13, "R" }, { 0x14, "T" },
+    { 0x15, "Y" }, { 0x16, "U" }, { 0x17, "I" }, { 0x18, "O" }, { 0x19, "P" },
+    { 0x1E, "A" }, { 0x1F, "S" }, { 0x20, "D" }, { 0x21, "F" }, { 0x22, "G" },
+    { 0x23, "H" }, { 0x24, "J" }, { 0x25, "K" }, { 0x26, "L" },
+    { 0x2C, "Z" }, { 0x2D, "X" }, { 0x2E, "C" }, { 0x2F, "V" }, { 0x30, "B" },
+    { 0x31, "N" }, { 0x32, "M" }, { 0x33, "," }, { 0x34, "." },
+    { 0x0E, "Bksp" }, { 0x1C, "Enter" }, { 0x2A, "Shift" }, { 0x36, "Ctrl" },
+    { 0x39, "Space" }, { 0x148, "Up" }, { 0x150, "Down" }, { 0x14B, "Left" },
+    { 0x14D, "Right" },
+};
+
+/* ASCII -> menu font, appended at dst; returns the new end (terminated) */
+static u8 *e7_ascii(u8 *dst, const u8 *end, const char *s) {
+    for (; *s && dst < end - 1; s++) {
+        const char c = *s;
+        u8 o;
+        if (c >= '0' && c <= '9')      o = c - '0';
+        else if (c >= 'A' && c <= 'Z') o = 0x0A + (c - 'A');
+        else if (c >= 'a' && c <= 'z') o = 0x24 + (c - 'a');
+        else switch (c) {
+            case ',': o = DIALOG_CHAR_COMMA; break;
+            case ' ': o = DIALOG_CHAR_SPACE; break;
+            case '-': o = 0x9F; break;
+            case '/': o = 0xD0; break;
+            case ':': o = 0xE6; break;
+            case '(': o = 0xE1; break;
+            case ')': o = 0xE3; break;
+            case '+': o = 0xE4; break;
+            case '&': o = 0xE5; break;
+            default:  o = DIALOG_CHAR_PERIOD; break;
+        }
+        *dst++ = o;
+    }
+    *dst = DIALOG_CHAR_TERMINATOR;
+    return dst;
+}
+
+static const char *e7_key_cstr(u32 code) {
+    for (u32 i = 0; i < sizeof(e7KeyNames) / sizeof(e7KeyNames[0]); i++)
+        if (e7KeyNames[i].code == code) return e7KeyNames[i].name;
+    return NULL;
+}
+
+static bool e7_key_name(u32 code, u8 *dst) {
+    const char *name = e7_key_cstr(code);
+    if (!name) return false;
+    e7_ascii(dst, dst + 32, name);
+    return true;
+}
+
+/* ---- button prompts: the bound key instead of the N64 button ---------- */
+
+int e7_button_label(const char *action, char *out, int max) {
+    static const struct { const char *action; const u32 *binds; } map[] = {
+        { "a", configKeyA }, { "b", configKeyB }, { "z", configKeyZ },
+        { "l", configKeyL }, { "r", configKeyR }, { "start", configKeyStart },
+        { "cup", configKeyCUp }, { "cdown", configKeyCDown },
+        { "cleft", configKeyCLeft }, { "cright", configKeyCRight },
+    };
+    if (!out || max < 2 || !e7_keys_in_use()) return 0;
+    for (u32 i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+        if (strcmp(map[i].action, action)) continue;
+        for (int b = 0; b < MAX_BINDS; b++) {
+            const char *name = map[i].binds[b] == VK_INVALID ? NULL : e7_key_cstr(map[i].binds[b]);
+            if (!name) continue;
+            int n = 0;
+            while (name[n] && n < max - 1) { out[n] = name[n]; n++; }
+            out[n] = 0;
+            return n;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+/* dialog font glyphs: 0x54..0x58 = [A] [B] [C] [Z] [R]; [C] is followed by
+ * one of the arrows 0x50..0x53 (^ | < >) for a single C button */
+int e7_button_glyph_label(const u8 *s, u8 *out, int max, int *skip) {
+    static const char *const cDirs[4] = { "cup", "cdown", "cleft", "cright" };
+    const char *action;
+    char name[16];
+    *skip = 1;
+    switch (s[0]) {
+        case 0x54: action = "a"; break;
+        case 0x55: action = "b"; break;
+        case 0x57: action = "z"; break;
+        case 0x58: action = "r"; break;
+        case 0x56:
+            if (s[1] < 0x50 || s[1] > 0x53) return 0;   /* "[C] Buttons": keep */
+            action = cDirs[s[1] - 0x50];
+            *skip = 2;
+            break;
+        default: return 0;
+    }
+    const int n = e7_button_label(action, name, max + 1 < (int)sizeof(name) ? max + 1 : (int)sizeof(name));
+    if (n <= 0) return 0;
+    for (int i = 0; i < n; i++) {
+        const char c = name[i];
+        if (c >= '0' && c <= '9')      out[i] = c - '0';
+        else if (c >= 'A' && c <= 'Z') out[i] = 0x0A + (c - 'A');
+        else if (c >= 'a' && c <= 'z') out[i] = 0x24 + (c - 'a');
+        else if (c == ',')             out[i] = DIALOG_CHAR_COMMA;
+        else if (c == '.')             out[i] = 0x3F;   /* '.' glyph */
+        else                           out[i] = 0x9F;   /* '-' */
+    }
+    return n;
+}
+#endif
+
+a393 3
+#ifdef TARGET_SYMBIAN
+                    if (!e7_key_name(opt->uval[i], buf))
+#endif
+a451 239
+#ifdef TARGET_SYMBIAN
+/* E7: three rows at 1.5x instead of four at 1x. Each row is laid out as the
+ * stock code would draw row 0 (at y 140) and moved to e7RowY[k]. */
+#define OPT_ROWS 3
+#define OPT_SRC_Y 140
+static const s16 e7RowY[OPT_ROWS] = { 150, 100, 50 };
+
+#define OPT_PROMPT_SX 264
+#define OPT_PROMPT_SY 212
+#define OPT_PROMPT_DX 262
+#define OPT_PROMPT_DY 214
+
+static void optmenu_draw_keyguide(void);
+
+void optmenu_draw(void) {
+    if (optmenu_keyguide) {
+        optmenu_draw_keyguide();
+        return;
+    }
+    const s16 labelX = get_hudstr_centered_x(160, currentMenu->label);
+    gSPDisplayList(gDisplayListHead++, dl_rgba16_text_begin);
+    gDPSetEnvColor(gDisplayListHead++, 255, 255, 255, 255);
+    print_hud_lut_string(HUD_LUT_GLOBAL, labelX, 40, currentMenu->label);
+    gSPDisplayList(gDisplayListHead++, dl_rgba16_text_end);
+
+    if (currentMenu->numOpts > OPT_ROWS) {
+        const s16 track = 150;
+        const s16 thumb = track * OPT_ROWS / currentMenu->numOpts;
+        const s16 pos = (track - thumb) * currentMenu->scroll / (currentMenu->numOpts - OPT_ROWS);
+        optmenu_draw_box(298, 66, 306, 66 + track, 0x80, 0x80, 0x80);
+        optmenu_draw_box(298, 66 + pos, 306, 66 + pos + thumb, 0xFF, 0xFF, 0xFF);
+    }
+
+    gSPDisplayList(gDisplayListHead++, dl_ia_text_begin);
+    /* "<" before the title: tapping the title goes back */
+    e7_ui_scale_map(MENU_MTX_PUSH, labelX - 14, 186, labelX - 22, 186, E7_UI_SCALE_OPTIONS);
+    gDPSetEnvColor(gDisplayListHead++, 255, 255, 255, 255);
+    print_generic_string(labelX - 14, 186, optSmallStr[3]);
+    gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);
+
+    for (s32 k = 0; k < OPT_ROWS; k++) {
+        const s32 i = currentMenu->scroll + k;
+        if (i >= currentMenu->numOpts) break;
+        e7_ui_scale_map(MENU_MTX_PUSH, 160, OPT_SRC_Y, 160, e7RowY[k], E7_UI_SCALE_OPTIONS);
+        optmenu_draw_opt(&currentMenu->opts[i], 160, OPT_SRC_Y, (currentMenu->select == i));
+        if (currentMenu->select == i) {
+            gDPSetEnvColor(gDisplayListHead++, 255, 255, 255, 255);
+            print_generic_string(72, OPT_SRC_Y - 8, optSmallStr[2]);
+            print_generic_string(232, OPT_SRC_Y - 8, optSmallStr[3]);
+        }
+        gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);
+    }
+    gSPDisplayList(gDisplayListHead++, dl_ia_text_end);
+}
+
+void optmenu_draw_prompt(void) {
+    gSPDisplayList(gDisplayListHead++, dl_ia_text_begin);
+    e7_ui_scale_map(MENU_MTX_PUSH, OPT_PROMPT_SX, OPT_PROMPT_SY, OPT_PROMPT_DX, OPT_PROMPT_DY,
+                    E7_UI_SCALE_OPTIONS);
+    optmenu_draw_text(OPT_PROMPT_SX, OPT_PROMPT_SY, optSmallStr[optmenu_open], 0);
+    gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);
+    gSPDisplayList(gDisplayListHead++, dl_ia_text_end);
+}
+
+/* ---- Key Guide: what each key does, built from the current bindings ---- */
+
+/* bounded strcat; *n is the current length */
+static void e7_cat(char *out, int *n, int max, const char *s) {
+    while (*s && *n < max - 1) out[(*n)++] = *s++;
+    out[*n] = 0;
+}
+
+/* "J or ," : every bound key of one N64 button */
+static void e7_binds_str(const u32 *binds, char *out, int max) {
+    int n = 0;
+    out[0] = 0;
+    for (int i = 0; i < MAX_BINDS; i++) {
+        const char *name = e7_key_cstr(binds[i]);
+        if (binds[i] == VK_INVALID || !name) continue;
+        if (n) e7_cat(out, &n, max, " or ");
+        e7_cat(out, &n, max, name);
+    }
+    if (!n) e7_cat(out, &n, max, "-");
+}
+
+/* first key of each direction: "W A S D" */
+static void e7_dirs_str(const u32 *up, const u32 *left, const u32 *down, const u32 *right,
+                        char *out, int max) {
+    int n = 0;
+    out[0] = 0;
+    if (up[0] == 0x148 && left[0] == 0x14B && down[0] == 0x150 && right[0] == 0x14D) {
+        e7_cat(out, &n, max, "Arrow keys");
+        return;
+    }
+    const u32 *dirs[4] = { up, left, down, right };
+    for (int i = 0; i < 4; i++) {
+        const char *name = e7_key_cstr(dirs[i][0]);
+        if (n) e7_cat(out, &n, max, " ");
+        e7_cat(out, &n, max, name ? name : "-");
+    }
+}
+
+static void e7_guide_text(s16 x, s16 y, const char *s, bool centred) {
+    u8 buf[64];
+    e7_ascii(buf, buf + sizeof(buf), s);
+    if (centred) {
+        optmenu_draw_text(x, y, buf, 0);
+        return;
+    }
+    gDPSetEnvColor(gDisplayListHead++, 0, 0, 0, 255);
+    print_generic_string(x + 1, y - 1, buf);
+    gDPSetEnvColor(gDisplayListHead++, 255, 255, 255, 255);
+    print_generic_string(x, y, buf);
+}
+
+static void optmenu_draw_keyguide(void) {
+    static const struct { const char *action; u32 *binds; } rows[] = {
+        { "Jump",            configKeyA },
+        { "Punch, Read",     configKeyB },
+        { "Crouch, Pound",   configKeyZ },
+        { "Pause",           configKeyStart },
+        { "Center camera",   configKeyL },
+        { "Camera zoom",     configKeyR },
+    };
+    char keys[48];
+
+    // translucent panel, the same box the game uses behind dialog text
+    // (dl_draw_text_bg_box spans (0,-80)..(130,0)); span the whole widescreen,
+    // not just the 4:3 area, so the scaled text never sticks out on the left
+    const f32 left = GFX_DIMENSIONS_FROM_LEFT_EDGE(4);
+    const f32 width = GFX_DIMENSIONS_FROM_RIGHT_EDGE(4) - left;
+    create_dl_translation_matrix(MENU_MTX_PUSH, left, 236, 0);
+    create_dl_scale_matrix(MENU_MTX_NOPUSH, width / 130.0f, 232.0f / 80.0f, 1.0f);
+    gDPSetEnvColor(gDisplayListHead++, 0, 0, 0, 140);
+    gSPDisplayList(gDisplayListHead++, dl_draw_text_bg_box);
+    gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);
+
+    gSPDisplayList(gDisplayListHead++, dl_ia_text_begin);
+    e7_ui_scale_map(MENU_MTX_PUSH, 160, 120, 160, 120, 1.2f);
+
+    e7_guide_text(160, 200, "KEY GUIDE", true);
+
+    s16 y = 176;
+    e7_dirs_str(configKeyStickUp, configKeyStickLeft, configKeyStickDown, configKeyStickRight,
+                keys, sizeof(keys));
+    e7_guide_text(28, y, "Move", false);
+    e7_guide_text(150, y, keys, false);
+    for (u32 i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        y -= 18;
+        e7_binds_str(rows[i].binds, keys, sizeof(keys));
+        e7_guide_text(28, y, rows[i].action, false);
+        e7_guide_text(150, y, keys, false);
+    }
+    y -= 18;
+    e7_dirs_str(configKeyCUp, configKeyCLeft, configKeyCDown, configKeyCRight, keys, sizeof(keys));
+    e7_guide_text(28, y, "Turn camera", false);
+    e7_guide_text(150, y, keys, false);
+
+    e7_guide_text(160, 24, "Touch: left side moves, drag right side to look", true);
+
+    gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);
+    gSPDisplayList(gDisplayListHead++, dl_ia_text_end);
+}
+
+static void optmenu_back(void) {
+    if (currentMenu->prev) {
+        play_sound(SOUND_MENU_CHANGE_SELECT, gDefaultSoundArgs);
+        currentMenu = currentMenu->prev;
+    } else {
+        optmenu_toggle();
+    }
+}
+
+/* Touch: the prompt opens/closes the menu; with the menu open a tap on a
+ * row acts on it right away (centre = A, the < > sides = left/right), on a
+ * key binding it picks the column, then (again) waits for a key; the title
+ * goes back, the scrollbar pages. Returns true if the tap was used. */
+static bool optmenu_tap(void) {
+    f32 mx, my;
+    if (!e7_touch_peek_tap(&mx, &my)) return false;
+
+    if (mx > 200 && my > 200) {
+        e7_touch_consume_tap();
+        optmenu_toggle();
+        return true;
+    }
+    if (!optmenu_open) return false;    /* pause screen: not ours */
+    e7_touch_consume_tap();             /* the open menu takes every tap */
+
+    if (my > 172) {
+        optmenu_back();
+        return true;
+    }
+
+    if (mx > 286 && currentMenu->numOpts > OPT_ROWS) {
+        const s32 maxScroll = currentMenu->numOpts - OPT_ROWS;
+        currentMenu->scroll += (my > 141) ? -OPT_ROWS : OPT_ROWS;
+        if (currentMenu->scroll < 0) currentMenu->scroll = 0;
+        if (currentMenu->scroll > maxScroll) currentMenu->scroll = maxScroll;
+        if (currentMenu->select < currentMenu->scroll)
+            currentMenu->select = currentMenu->scroll;
+        if (currentMenu->select > currentMenu->scroll + OPT_ROWS - 1)
+            currentMenu->select = currentMenu->scroll + OPT_ROWS - 1;
+        play_sound(SOUND_MENU_CHANGE_SELECT, gDefaultSoundArgs);
+        return true;
+    }
+
+    for (s32 k = 0; k < OPT_ROWS; k++) {
+        const s32 i = currentMenu->scroll + k;
+        if (i >= currentMenu->numOpts) break;
+        if (my > e7RowY[k] + 23 || my < e7RowY[k] - 27) continue;
+
+        struct Option *opt = &currentMenu->opts[i];
+        const f32 lx = e7_ui_unmap(mx, 160, 160, E7_UI_SCALE_OPTIONS);
+        const bool wasSelected = (currentMenu->select == i);
+        currentMenu->select = i;
+        play_sound(SOUND_MENU_CHANGE_SELECT, gDefaultSoundArgs);
+
+        if (opt->type == OPT_BIND) {
+            const u8 col = (lx < 136) ? 0 : (lx < 184) ? 1 : 2;
+            if (wasSelected && col == optmenu_bind_idx)
+                optmenu_opt_change(opt, 0);     /* now press a key */
+            else
+                optmenu_bind_idx = col;
+        } else if (lx < 92) {
+            optmenu_opt_change(opt, -1);
+        } else if (lx > 228) {
+            optmenu_opt_change(opt, 1);
+        } else {
+            optmenu_opt_change(opt, (opt->type == OPT_CHOICE || opt->type == OPT_SCROLL) ? 1 : 0);
+        }
+        optmenu_option_timer = 6;   /* don't let a held key repeat on top */
+        return true;
+    }
+    return true;
+}
+#else
+#define OPT_ROWS 4
+
+a491 1
+#endif /* TARGET_SYMBIAN */
+a539 16
+#ifdef TARGET_SYMBIAN
+    if (optmenu_keyguide) {
+        /* any button or a tap goes back to the options list */
+        f32 mx, my;
+        if (e7_touch_peek_tap(&mx, &my)) {
+            e7_touch_consume_tap();
+            optmenu_keyguide = false;
+        } else if (gPlayer1Controller->buttonPressed & (A_BUTTON | B_BUTTON | START_BUTTON | R_TRIG)) {
+            optmenu_keyguide = false;
+        }
+        if (!optmenu_keyguide) play_sound(SOUND_MENU_CHANGE_SELECT, gDefaultSoundArgs);
+        return;
+    }
+    if (optmenu_tap()) return;
+#endif
+
+d588 2
+a589 2
+            else if (currentMenu->select > currentMenu->scroll + OPT_ROWS - 1)
+                currentMenu->scroll = currentMenu->select - (OPT_ROWS - 1);
+file src/menu/file_select.c
+base f98e67f50d28eddbd83a20bab806223462cf07ead2ea266a8c2b1343d59e5fb6
+result e7be9f97192cfe921dda046106a301d474af0603c8795ef06b3d2181212be135
+a22 3
+#ifdef TARGET_SYMBIAN
+#include "pc/e7/e7_ui.h"
+#endif
+a1631 16
+
+#ifdef TARGET_SYMBIAN
+    // E7: a tap moves the hand there and clicks; file select owns every tap
+    {
+        f32 mx, my;
+        if (e7_touch_peek_tap(&mx, &my)) {
+            e7_touch_consume_tap();
+            if (sCursorClickingTimer == 0) {
+                sCursorPos[0] = sClickPos[0] = mx - 160.0f;
+                sCursorPos[1] = sClickPos[1] = my - 120.0f;
+                sCursorClickingTimer = 1;
+                return;
+            }
+        }
+    }
+#endif
+file src/menu/level_select_menu.c
+base c92d788b57ee021e0ae08e3d5c9c9a00581fc1946196f4bec2b367a1b02c05da
+result 84bd0a6d398737abf2e96d8322651f7bd229d93b697dbc006d315bbe603b0429
+d28 1
+a28 4
+#ifndef TARGET_E7PROF /* the profile host jumps to a demo (prof/host_common.h) */
+static
+#endif
+u16 gDemoCountdown = 0;
+file src/pc/configfile.c
+base 51dc5425590d4443cc40cbf435767eb457f640fdc59f63598d5568a2d4c0ad3d
+result 237a269be169b8b47f049e2a6bcd69690e1ffe3af8f3e282547ee33f2196555c
+a58 20
+#ifdef TARGET_SYMBIAN
+/* Nokia E7 slide-out QWERTY, two thumbs in landscape: WASD stick,
+ * J/K/L = B/Z/A, Space/Enter = Start, R or Ctrl = R, Shift = L,
+ * arrow keys = C buttons. Comma and Ctrl sit in different places on some
+ * E7 language variants, so their buttons also have a letter key. */
+unsigned int configKeyA[MAX_BINDS]          = { 0x0026 /*L*/,     VK_INVALID,       VK_INVALID };
+unsigned int configKeyB[MAX_BINDS]          = { 0x0024 /*J*/,     0x0033 /*,*/,     VK_INVALID };
+unsigned int configKeyStart[MAX_BINDS]      = { 0x0039 /*Space*/, 0x001C /*Enter*/, VK_INVALID };
+unsigned int configKeyL[MAX_BINDS]          = { 0x002A /*Shift*/, VK_INVALID,       VK_INVALID };
+unsigned int configKeyR[MAX_BINDS]          = { 0x0013 /*R*/,     0x0036 /*Ctrl*/,  VK_INVALID };
+unsigned int configKeyZ[MAX_BINDS]          = { 0x0025 /*K*/,     VK_INVALID,       VK_INVALID };
+unsigned int configKeyCUp[MAX_BINDS]        = { 0x0148,   VK_INVALID, VK_INVALID };
+unsigned int configKeyCDown[MAX_BINDS]      = { 0x0150,   VK_INVALID, VK_INVALID };
+unsigned int configKeyCLeft[MAX_BINDS]      = { 0x014B,   VK_INVALID, VK_INVALID };
+unsigned int configKeyCRight[MAX_BINDS]     = { 0x014D,   VK_INVALID, VK_INVALID };
+unsigned int configKeyStickUp[MAX_BINDS]    = { 0x0011,   VK_INVALID, VK_INVALID };
+unsigned int configKeyStickDown[MAX_BINDS]  = { 0x001F,   VK_INVALID, VK_INVALID };
+unsigned int configKeyStickLeft[MAX_BINDS]  = { 0x001E,   VK_INVALID, VK_INVALID };
+unsigned int configKeyStickRight[MAX_BINDS] = { 0x0020,   VK_INVALID, VK_INVALID };
+#else
+a72 1
+#endif
+a73 3
+#ifdef TARGET_SYMBIAN
+unsigned int configRumbleStrength = 70;  // E7VIBRA_DEFAULT_STRENGTH
+#else
+a74 1
+#endif
+a86 6
+#ifdef TARGET_SYMBIAN
+// E7: free camera on, so dragging on the right half of the screen looks around
+bool         configEnableCamera  = true;
+bool         configCameraAnalog  = true;
+bool         configCameraMouse   = true;
+#else
+a90 1
+#endif
+a92 8
+#ifdef TARGET_SYMBIAN
+bool         configVibration     = true; // phone vibration for the game's rumble (strength: configRumbleStrength)
+unsigned int configTouchControls = 0;   // 0 auto (hide while typing), 1 always, 2 off
+unsigned int configTouchOpacity  = 100; // % of the stock button look, 20..200
+unsigned int configTouchSwap     = 0;   // 1: stick on the right, look area on the left
+unsigned int configTouchButtonsLeft = 0; // 1: buttons mirrored to the left side
+unsigned int configTouchLayout[E7_TOUCH_BUTTONS]; // x | y << 10 | size% << 20; 0 = default
+#endif
+a140 16
+#ifdef TARGET_SYMBIAN
+    {.name = "e7_vibration",         .type = CONFIG_TYPE_BOOL, .boolValue = &configVibration},
+    {.name = "touch_controls",       .type = CONFIG_TYPE_UINT, .uintValue = &configTouchControls},
+    {.name = "touch_opacity",        .type = CONFIG_TYPE_UINT, .uintValue = &configTouchOpacity},
+    {.name = "touch_swap_sides",     .type = CONFIG_TYPE_UINT, .uintValue = &configTouchSwap},
+    {.name = "touch_buttons_left",   .type = CONFIG_TYPE_UINT, .uintValue = &configTouchButtonsLeft},
+    {.name = "touch_btn_a",          .type = CONFIG_TYPE_UINT, .uintValue = &configTouchLayout[0]},
+    {.name = "touch_btn_b",          .type = CONFIG_TYPE_UINT, .uintValue = &configTouchLayout[1]},
+    {.name = "touch_btn_z",          .type = CONFIG_TYPE_UINT, .uintValue = &configTouchLayout[2]},
+    {.name = "touch_btn_r",          .type = CONFIG_TYPE_UINT, .uintValue = &configTouchLayout[3]},
+    {.name = "touch_btn_start",      .type = CONFIG_TYPE_UINT, .uintValue = &configTouchLayout[4]},
+    {.name = "touch_btn_cup",        .type = CONFIG_TYPE_UINT, .uintValue = &configTouchLayout[5]},
+    {.name = "touch_btn_cdown",      .type = CONFIG_TYPE_UINT, .uintValue = &configTouchLayout[6]},
+    {.name = "touch_btn_cleft",      .type = CONFIG_TYPE_UINT, .uintValue = &configTouchLayout[7]},
+    {.name = "touch_btn_cright",     .type = CONFIG_TYPE_UINT, .uintValue = &configTouchLayout[8]},
+#endif
+file src/pc/configfile.h
+base c20f9924d08046e651229faab0f83dbcaeb3fba75471380a670d12a29ea0e7f0
+result 3af5d1fbd50af7d9bef5192063955522b406cd403dd91d3cdbd2eb0bb99c07db
+a58 9
+#ifdef TARGET_SYMBIAN
+extern unsigned int configTouchControls;
+extern bool         configVibration;
+#define E7_TOUCH_BUTTONS 9      /* A B Z R Start C-up C-down C-left C-right */
+extern unsigned int configTouchOpacity;
+extern unsigned int configTouchSwap;
+extern unsigned int configTouchButtonsLeft;
+extern unsigned int configTouchLayout[E7_TOUCH_BUTTONS];
+#endif
+file src/pc/controller/controller_entry_point.c
+base 2da5dc4c0bccd0cd480d8e9e106ee69ee21d171647d800c00ad5e4dfb388d71d
+result 1e9db3767f0059ea6a6f4026ea4a1f2260028585276907aa70d521a4528d7231
+a9 3
+#ifdef CAPI_E7
+#include "../e7/e7_touch.h"
+#endif
+a18 3
+    #ifdef CAPI_E7
+    &controller_e7touch,
+    #endif
+a28 4
+#ifdef TARGET_SYMBIAN
+void e7vibra_motor(int on); /* common/e7vibra, in the Qt frontend */
+#endif
+
+a29 4
+#ifdef TARGET_SYMBIAN
+    e7vibra_motor(1);   /* on/off + strength: e7vibra_config, from pc_main.c */
+    return 0;
+#endif
+a37 4
+#ifdef TARGET_SYMBIAN
+    e7vibra_motor(0);
+    return 0;
+#endif
+file src/pc/controller/controller_keyboard.c
+base 7a84fe893f491cf9a0e4542d4e8b02a95c824cbff51fcda9fdaf0ebad63c0def
+result ee8c597a608d81fa16ae6d5e30828f4dee54544ea0628b920c5a3dea9c07921b
+a13 6
+#ifdef TARGET_SYMBIAN
+/* E7: buttons pressed since the last read. The Qt event loop can deliver a
+ * key press and its release between two 30 Hz frames, which would clear the
+ * bit before the game saw it: a press is always seen for one read. */
+static int keyboard_buttons_tapped;
+#endif
+a33 3
+#ifdef TARGET_SYMBIAN
+    keyboard_buttons_tapped |= mapped;
+#endif
+a47 3
+#ifdef TARGET_SYMBIAN
+    keyboard_buttons_tapped = 0;
+#endif
+d89 3
+a91 9
+#ifdef TARGET_SYMBIAN
+    const int down = keyboard_buttons_down | keyboard_buttons_tapped;
+    keyboard_buttons_tapped = 0;
+#else
+    const int down = keyboard_buttons_down;
+#endif
+    pad->button |= down;
+    const u32 xstick = down & STICK_XMASK;
+    const u32 ystick = down & STICK_YMASK;
+file src/pc/gfx/gfx_opengl.c
+base ec130235b799a71a84266b224ba9a8171c24850bb4612ce65ff569ad8fede5e0
+result 10d8c55e77e45408a41a81d20af5f387bc7aeb37bb0b7d9f37394810c067d4fc
+d1 1
+a1 1
+#if defined(RAPI_GL) && !defined(E7_RENDERER) /* E7: e7/gfx_e7.c */
+d24 1
+a24 7
+#ifdef WAPI_E7
+# include <stdio.h>
+# include <stdlib.h>
+# include <string.h>
+# include <GLES2/gl2.h>
+typedef char GLchar; /* the Symbian^3 SDK's gl2.h predates GLchar */
+#elif defined(WAPI_SDL2)
+a85 1
+    glBindBuffer(GL_ARRAY_BUFFER, opengl_vbo); /* the frontend/overlay may have rebound it */
+a86 1
+        if (prg->attrib_locations[i] < 0) { pos += prg->attrib_sizes[i]; continue; }
+d108 1
+a108 1
+            if (old_prg->attrib_locations[i] >= 0) glDisableVertexAttribArray(old_prg->attrib_locations[i]);
+a598 1
+    glBindBuffer(GL_ARRAY_BUFFER, opengl_vbo);
+file src/pc/gfx/gfx_pc.c
+base 5280f1d32a80e1e8224efbcb87cea0c328dc83b434f7b8deea0734d94177e2f5
+result 2507135f41b9079c51d9ed87d43f44d83b0a5448a2de1078d46b224f31d62b7e
+a0 1
+#ifndef E7_RENDERER /* the E7 build uses e7/gfx_e7.c */
+a1803 12
+/* For window backends that draw their own GL on top of the frame (the E7
+ * touch overlay): put GL back into a known state and forget every cached
+ * value, so the next frame sets everything again. */
+void gfx_reset_rendering_state(void) {
+    gfx_rapi->unload_shader(rendering_state.shader_program);
+    gfx_rapi->set_depth_test(false);
+    gfx_rapi->set_depth_mask(false);
+    gfx_rapi->set_zmode_decal(false);
+    gfx_rapi->set_use_alpha(false);
+    memset(&rendering_state, 0, sizeof(rendering_state));
+}
+
+a1820 2
+
+#endif /* E7_RENDERER */
+file src/pc/mixer.c
+base b5b0d1c2b5314a005d3d45fb0ac04a258bcc72d9352b0824bd7871d21d955d04
+result 9e85c0973e858551b3a2715ecc3b947ec4e3f237d086e0f3c4a8b88486e19f87
+a20 10
+/* ARM1136 (Nokia E7): saturation and dual 16x16 multiply-accumulate in one
+ * instruction. Same output as the C (prof/run.sh compares it), except that a
+ * voice at volume 0 leaves its destination alone. */
+#if !HAS_SSE41 && !HAS_NEON && defined(__arm__) && defined(__ARM_FEATURE_SIMD32) && !defined(MIXER_NO_ARMV6)
+#include <arm_acle.h>
+#define HAS_ARMV6 1
+#else
+#define HAS_ARMV6 0
+#endif
+
+a90 3
+#if HAS_ARMV6
+    return __ssat(v, 16);
+#endif
+a361 19
+#if HAS_ARMV6
+            {   /* the triangular sum below, unrolled */
+                const int16_t *p = tbl[0], *q = tbl[1];
+                const int16_t q0 = q[0], q1 = q[1], q2 = q[2], q3 = q[3], q4 = q[4], q5 = q[5], q6 = q[6];
+                const int16_t a = ins[0], b = ins[1], c = ins[2], d = ins[3], e = ins[4], f = ins[5], g = ins[6];
+                const int16_t x = prev2, y = prev1;
+                (void)k;
+                out[0] = clamp16((p[0] * x + q0 * y + (a << 11)) >> 11);
+                out[1] = clamp16((p[1] * x + q1 * y + (b << 11) + q0 * a) >> 11);
+                out[2] = clamp16((p[2] * x + q2 * y + (c << 11) + q1 * a + q0 * b) >> 11);
+                out[3] = clamp16((p[3] * x + q3 * y + (d << 11) + q2 * a + q1 * b + q0 * c) >> 11);
+                out[4] = clamp16((p[4] * x + q4 * y + (e << 11) + q3 * a + q2 * b + q1 * c + q0 * d) >> 11);
+                out[5] = clamp16((p[5] * x + q5 * y + (f << 11) + q4 * a + q3 * b + q2 * c + q1 * d + q0 * e) >> 11);
+                out[6] = clamp16((p[6] * x + q6 * y + (g << 11) + q5 * a + q4 * b + q3 * c + q2 * d + q1 * e + q0 * f) >> 11);
+                out[7] = clamp16((p[7] * x + q[7] * y + (ins[7] << 11) + q6 * a + q5 * b + q4 * c + q3 * d + q2 * e + q1 * f + q0 * g) >> 11);
+                out += 8;
+                continue;
+            }
+#endif
+a503 6
+#if HAS_ARMV6
+            /* 15 bits of product each, as below; the table is 8-byte sized */
+            const int16_t *restrict n = in;
+            sample = (__smlabb(n[0], tbl[0], 0x4000) >> 15) + (__smlabb(n[1], tbl[1], 0x4000) >> 15) +
+                     (__smlabb(n[2], tbl[2], 0x4000) >> 15) + (__smlabb(n[3], tbl[3], 0x4000) >> 15);
+#else
+a507 1
+#endif
+a529 55
+#if HAS_ARMV6
+/* out += in * gain, 8 samples; gain is a volume that holds still */
+typedef int32_t __attribute__((may_alias)) sample_pair;
+static inline void mix8(int16_t *restrict out, const int16_t *restrict in, int32_t gain) {
+    if (gain == 0) return;
+    if (((uintptr_t)out | (uintptr_t)in) & 3) {
+        for (int i = 0; i < 8; i++) out[i] = clamp16((out[i] * 0x7fff + in[i] * gain + 0x4000) >> 15);
+        return;
+    }
+    sample_pair *o = (sample_pair *)out;
+    const sample_pair *n = (const sample_pair *)in;
+    const int32_t k = (int32_t)((uint32_t)gain << 16 | 0x7fff);
+    for (int i = 0; i < 4; i++) {
+        const uint32_t ow = o[i], nw = n[i];
+        const int32_t lo = (int32_t)((ow & 0xffff) | nw << 16), hi = (int32_t)(ow >> 16 | (nw & 0xffff0000u));
+        const int32_t r0 = __ssat(__smlad(lo, k, 0x4000) >> 15, 16), r1 = __ssat(__smlad(hi, k, 0x4000) >> 15, 16);
+        o[i] = (int32_t)(((uint32_t)r0 & 0xffff) | (uint32_t)r1 << 16);
+    }
+}
+static inline int32_t env_gain(int32_t vol, int32_t factor) { return ((vol >> 16) * factor + 0x4000) >> 15; }
+
+/* one channel; the 8 volumes of a block each move by `rate` per block */
+static void env_channel(int32_t vols[8], int16_t target, int32_t rate, const int16_t *in, int16_t *dry, int16_t *wet,
+                        int32_t vol_dry, int32_t vol_wet, int nbytes) {
+    const bool up = (rate >> 16) > 0;
+    const int32_t end = (int32_t)((uint32_t)(int32_t)target << 16);
+    for (; nbytes > 0; nbytes -= 16) {
+        int there = 0;
+        for (int i = 0; i < 8; i++) {
+            if (up ? (vols[i] >> 16) > target : (vols[i] >> 16) < target) vols[i] = end;
+            there += (vols[i] >> 16) == target;
+        }
+        if (there == 8 && target >= 0) {
+            /* arrived: from here on the volume in use is the target's */
+            const int32_t g = env_gain(end, vol_dry), h = env_gain(end, vol_wet);
+            for (; nbytes > 0; nbytes -= 16, in += 8, dry += 8) {
+                mix8(dry, in, g);
+                if (wet) { mix8(wet, in, h); wet += 8; }
+            }
+            for (int i = 0; i < 8; i++) vols[i] = clamp32((int64_t)vols[i] * rate >> 16);
+            return;
+        }
+        for (int i = 0; i < 8; i++) {
+            const int32_t s = in[i];
+            dry[i] = clamp16((dry[i] * 0x7fff + s * env_gain(vols[i], vol_dry) + 0x4000) >> 15);
+            if (wet) wet[i] = clamp16((wet[i] * 0x7fff + s * env_gain(vols[i], vol_wet) + 0x4000) >> 15);
+            vols[i] = clamp32((int64_t)vols[i] * rate >> 16);
+        }
+        in += 8;
+        dry += 8;
+        if (wet) wet += 8;
+    }
+}
+#endif
+
+a745 6
+#if HAS_ARMV6
+    if (nbytes <= 0) nbytes = 16;           /* as the loop below */
+    for (c = 0; c < 2; c++)
+        env_channel(vols[c], target[c], rate[c], in, dry[c], flags & A_AUX ? wet[c] : NULL, vol_dry, vol_wet, nbytes);
+    nbytes = 0;
+#else
+a775 1
+#endif
+file src/pc/pc_main.c
+base ad74ece2a8b893512200592ccf951e7dedfc41eb9771a0885dedeeb9216eb597
+result 54945b9701c714b34a5f9bd69cc1b718266273ca9f5e991ebbecc608d79de8ce
+a2 1
+#include <string.h>
+a26 12
+#ifdef TARGET_SYMBIAN
+#include "e7/e7_backends.h"
+#include "e7/e7_host.h"
+#endif
+
+#ifdef TARGET_E7PROF
+#include "e7/gfx_count.h"
+#define PROF_MARK(x) e7prof_mark_##x()
+#else
+#define PROF_MARK(x) do { } while (0)
+#endif
+
+a36 4
+#ifdef TARGET_SYMBIAN
+#include "game/save_file.h"
+#include "game/area.h"
+#endif
+a74 1
+    PROF_MARK(gfx_begin);
+a75 1
+    PROF_MARK(gfx_end);
+a85 8
+#ifdef TARGET_SYMBIAN
+static struct Sm64Times times;
+void sm64_take_times(struct Sm64Times *out) {
+    *out = times;
+    memset(&times, 0, sizeof(times));
+}
+#endif
+
+a86 6
+    PROF_MARK(frame);
+#ifdef TARGET_SYMBIAN
+    static u32 last_start;
+    const u32 t_start = e7host_time_us(), t_last = t_start - last_start;
+    last_start = t_start;
+#endif
+a95 6
+#ifdef TARGET_SYMBIAN
+    {   /* common/e7vibra (in the Qt frontend): the user's settings */
+        extern void e7vibra_config(int enabled, int strength);
+        e7vibra_config(configVibration, configRumbleStrength);
+    }
+#endif
+a96 4
+#ifdef TARGET_SYMBIAN
+    const u32 t_audio = e7host_time_us();
+    times.us_game += t_audio - t_start;      /* includes drawing */
+#endif
+a100 1
+    PROF_MARK(audio_begin);
+a107 1
+    PROF_MARK(audio_end);
+a111 13
+#ifdef TARGET_SYMBIAN
+    /* A frame makes 1/30 s of sound. Below 30 frames/s the queue would run dry
+     * and the sound break up: make up for the time that really passed. */
+    if (t_last > 40000 && t_last < 250000 && audio_api->buffered() < 2000) {
+        for (int i = 0; i < 2; i++)
+            create_next_audio_buffer(audio_buffer + i * (SAMPLES_LOW * 2), SAMPLES_LOW);
+        audio_api->play((u8 *)audio_buffer, 2 * SAMPLES_LOW * 4);
+        times.audio_extra++;
+    }
+    const u32 t_swap = e7host_time_us();
+    times.us_audio += t_swap - t_audio;
+#endif
+
+a112 3
+#ifdef TARGET_SYMBIAN
+    times.us_swap += e7host_time_us() - t_swap;
+#endif
+a125 5
+#ifdef TARGET_SYMBIAN
+    // E7: write progress the game marked but had not saved yet
+    if (gSaveFileModified && gCurrSaveFileNum >= 1)
+        save_file_do_save(gCurrSaveFileNum - 1);
+#endif
+a133 5
+#ifdef TARGET_SYMBIAN
+    /* exit() would skip Qt/Avkon teardown; let the frontend quit normally */
+    e7host_quit();
+    return;
+#endif
+d192 1
+a192 3
+    #if defined(WAPI_E7)
+    wm_api = &gfx_e7;
+    #elif defined(WAPI_SDL1) || defined(WAPI_SDL2)
+d200 1
+a200 7
+    #if defined(E7_RENDERER)
+    rendering_api = NULL; /* e7/gfx_e7.c does without */
+    # define RAPI_NAME "E7"
+    #elif defined(RAPI_COUNT)
+    rendering_api = &gfx_count_api;
+    # define RAPI_NAME "count"
+    #elif defined(RAPI_D3D11)
+d227 2
+a228 5
+    #if defined(AAPI_E7)
+    if (audio_api == NULL && audio_e7.init())
+        audio_api = &audio_e7;
+    #elif defined(AAPI_SDL1) || defined(AAPI_SDL2)
+    if (audio_api == NULL && audio_sdl.init())
+d256 1
+a256 3
+#if defined(TARGET_SYMBIAN)
+    /* the Qt frontend's event loop calls sm64_frame() from here on */
+#elif defined(TARGET_WEB)
+a268 15
+#ifdef TARGET_SYMBIAN
+/* The Qt frontend owns main(); see e7/e7_host.h. */
+void sm64_init(int argc, char **argv) {
+    parse_cli_opts(argc, argv);
+    main_func();
+}
+
+void sm64_frame(void) {
+    if (inited) produce_one_frame();
+}
+
+void sm64_shutdown(void) {
+    if (inited) game_deinit();
+}
+#else
+a273 1
+#endif
+file src/pc/platform.c
+base 4e369939d315208b52fac02c00a39584f4932ed46cb17be89fa64ef616bb09b8
+result 5b970af0673510dcaf973a66e67b69605027a75520656f05936b446c202b2a27
+d19 1
+a19 1
+#if (defined(__linux__) || defined(__unix__)) && !defined(TARGET_SYMBIAN)
+d90 1
+a90 20
+#if defined(TARGET_SYMBIAN)
+
+#include "e7/e7_host.h"
+
+const char *sys_user_path(void) {
+    return e7host_user_path();
+}
+
+const char *sys_exe_path(void) {
+    return e7host_data_path();
+}
+
+static void sys_fatal_impl(const char *msg) {
+    fprintf(stderr, "FATAL ERROR:\n%s\n", msg);
+    fflush(stderr);
+    e7host_fatal(msg);
+    exit(1);
+}
+
+#elif defined(HAVE_SDL2)

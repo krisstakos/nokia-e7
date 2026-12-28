@@ -1,0 +1,33 @@
+# Cross-compile the game to libc1.a for the Nokia E7 (Symbian^3, ARMv6 + VFPv2).
+# Invoked from the nokia-e7 workspace: `make c1-lib` (see doc/symbian.md).
+# The Qt frontend (c1.pro + qt/main.cpp) links the archive and owns main().
+SYMBIAN_EPOC32 ?= /opt/symbian/sdk/epoc32
+SYMBIAN_GCC    ?= /opt/symbian/gcc
+OUT            ?= build-symbian
+EXTRA          ?=
+CROSS := $(SYMBIAN_GCC)/bin/arm-none-symbianelf-
+CC := $(CROSS)gcc
+AR := $(CROSS)ar
+
+SRC := $(wildcard src/*.c) $(wildcard src/e7/*.c) \
+       src/pc/math.c src/pc/time.c src/pc/card.c src/pc/gfx/soft.c src/pc/gfx/tex.c src/pc/sound/util.c
+OBJ := $(patsubst %.c,$(OUT)/%.o,$(SRC))
+
+CFLAGS := -std=gnu11 -nostdinc -fplan9-extensions -O2 -fno-strict-aliasing \
+  -march=armv6 -mfpu=vfp -mfloat-abi=softfp -marm -mthumb-interwork -fsigned-char \
+  -include /opt/symbian/qt/mkspecs/common/symbian/symbianincludes.h \
+  --include=$(SYMBIAN_EPOC32)/include/gcce/gcce.h \
+  -D__SYMBIAN32__ -D__GCCE__ -D__EPOC32__ -D__MARM__ -D__EABI__ \
+  -D__MARM_ARMV5__ -D__MARM_INTERWORK__ -D__EXE__ \
+  -I$(SYMBIAN_EPOC32)/include/stdapis -I$(SYMBIAN_EPOC32)/include -I$(SYMBIAN_EPOC32)/include/variant \
+  -I$(SYMBIAN_GCC)/lib/gcc/arm-none-symbianelf/14.2.0/include \
+  -DCFLAGS_GFX_SW_PERSP -DTARGET_SYMBIAN -Dmain=c1_main -iquote src \
+  -Wall -Wno-unused-parameter -Wno-unused-function -Wno-missing-braces \
+  -Wno-implicit-fallthrough -Wno-comment $(EXTRA)
+
+$(OUT)/libc1.a: $(OBJ)
+	rm -f $@ && $(AR) rcs $@ $(OBJ)
+
+$(OUT)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@

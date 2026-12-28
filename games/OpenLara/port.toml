@@ -1,0 +1,8 @@
+title = "Tomb Raider (OpenLara)"
+needs = "the levels of your own copy"
+
+[[tree]]
+dest = "sources/OpenLara"
+changes = "upstream.patch"
+license = "BSD-2-Clause"
+files = "files"

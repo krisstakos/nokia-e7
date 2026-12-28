@@ -1,0 +1,12 @@
+# syntax=docker/dockerfile:1.7
+#
+# nokia-skprof: E7 workload profiling for SpaghettiKart (C++20, libultraship).
+# The sm64 profiler image (arm-linux-gnueabi GCC 14 + qemu-arm with TCG
+# plugins) plus CMake and the Khronos GLES2 headers for the counting GL stubs.
+#
+#   docker build -f docker/Dockerfile.skprof -t nokia-skprof .
+#   docker run --rm -v $PWD:/work nokia-skprof sh /work/sources/SpaghettiKart/e7/prof/run.sh [frames]
+#
+FROM nokia-sm64prof
+RUN apt-get update && apt-get install -y --no-install-recommends cmake libgles-dev \
+    && rm -rf /var/lib/apt/lists/*

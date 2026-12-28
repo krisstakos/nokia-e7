@@ -1,0 +1,21 @@
+# The game and its runtime for the E7, in one library, and its files in one
+# pack. Run inside nokia-cxx from the nokia-e7 root: `make bounce-endless-lib`.
+include /opt/symbian/cxx/symbian-cxx.mk
+A   := /work/games/bounce-endless
+OUT ?= /work/build/bounce-endless-e7
+FL  := -std=gnu11 -O2 -Wall -Wextra -march=armv6 -mtune=arm1136j-s -marm -mfpu=vfp -mfloat-abi=softfp -fno-strict-aliasing -DBB_OPEN_ALL    # every island open from the start; take it out for the real game
+AS  := /opt/symbian/gcc/bin/arm-none-symbianelf-gcc -march=armv6 -mfpu=vfp -mfloat-abi=softfp -c     # sym-gcc is for C only
+OBJ := $(addprefix $(OUT)/,game.o imports.o platform.o hooks.o endless.o draw.o gl.o)
+all: $(OUT)/libbounce.a $(OUT)/bounce.pak
+$(OUT)/game.S: $(A)/tools/convert.py $(wildcard $(A)/original/*)
+	mkdir -p $(OUT) && python3 -I $< $(A)/original $@
+$(OUT)/game.o: $(OUT)/game.S
+	$(AS) $< -o $@
+$(OUT)/imports.o: $(A)/src/imports.S
+	mkdir -p $(OUT) && $(AS) $< -o $@
+$(OUT)/%.o: $(A)/src/%.c $(A)/src/bb.h $(A)/src/draw.h $(A)/src/endless.h $(A)/src/endless_track.h $(A)/src/letters.h $(A)/src/worlds.h $(A)/Makefile.symbian
+	mkdir -p $(OUT) && $(SYM_CC) $(FL) -c $< -o $@
+$(OUT)/libbounce.a: $(OBJ)
+	rm -f $@ && $(SYM_AR) rcs $@ $^
+$(OUT)/bounce.pak: $(A)/tools/pack.py $(wildcard $(A)/data/*)
+	mkdir -p $(OUT) && python3 -I $< $(A)/data $@

@@ -1,0 +1,36 @@
+Changes to https://github.com/nukep/SMB-Vanilla.git for the Nokia E7.
+Base commit: 20f4e02614412f9dbd407dd4e4fab4ade5eb79da
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: GPL-3.0-only (only our own lines are stored)
+
+file src/platform/render_raster.c
+base 29cfe72a95878ed39792aedf1f453c66293fe8082080bfca6cd94679f6e3e0cc
+result 31dad815eb3dac6e8394771348267d696e9f80fea83160b790eabe96b273ac16
+d61 1
+a61 2
+  // The scrolling nametables emit tiles on both sides of the viewport.
+  if (!r->pixels || tile.x <= -8 || tile.x >= 256 || tile.y <= -8 || tile.y >= 240) {
+d65 18
+a82 11
+  const int left = tile.x < 0 ? -tile.x : 0;
+  const int top = tile.y < 0 ? -tile.y : 0;
+  const int right = tile.x > 248 ? 256 - tile.x : 8;
+  const int bottom = tile.y > 232 ? 240 - tile.y : 8;
+  const struct Tile *pattern = &r->tiles[tile.tileidx];
+  const u8 *indices = r->palette_indices + tile.paletteidx * 4;
+  const struct Pixel colors[4] = {
+    {0, 0, 0}, r->palette[indices[1] & 0x3F], r->palette[indices[2] & 0x3F],
+    r->palette[indices[3] & 0x3F],
+  };
+  const int step = tile.flip_horz ? -1 : 1;
+d84 4
+a87 8
+  for (int y = top; y < bottom; y++) {
+    const u8 *row = pattern->val[tile.flip_vert ? 7 - y : y];
+    int source_x = tile.flip_horz ? 7 - left : left;
+    struct Pixel *pixel = r->pixels + (tile.y + y) * r->pixels_stride + (tile.x + left);
+    for (int x = left; x < right; x++, pixel++, source_x += step) {
+      const u8 color = row[source_x];
+      if (color) {
+        *pixel = colors[color];
+d89 2

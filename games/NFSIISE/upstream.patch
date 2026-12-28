@@ -1,0 +1,2897 @@
+Changes to https://github.com/zaps166/NFSIISE.git for the Nokia E7.
+Base commit: 66cbaf47fd77e833c9331b81f6c1e52aff56913f
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: MIT
+
+diff --git a/src/DInput.c b/src/DInput.c
+index f2fe5e6..9686da0 100644
+--- a/src/DInput.c
++++ b/src/DInput.c
+@@ -642,6 +642,8 @@ MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceState(DirectInputDevice **this, u
+ 		return 0;
+ 
+ 	int32_t joyIdx = (*this)->guid.b;
++	const BOOL delayButtons = inControlAssignMode;
++	const BOOL isGameThread = (g_mainThread != SDL_ThreadID());
+ 
+ 	int32_t numButtons = SDL_min(SDL_JoystickNumButtons(joy), 32);
+ 	int32_t numAxes = SDL_min(SDL_JoystickNumAxes(joy), 6);
+@@ -697,9 +699,13 @@ MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceState(DirectInputDevice **this, u
+ 		}
+ 	}
+ 
++	/* The E7 frontend already sends arrow, confirm and back keys to the menu.
++	 * Passing the same press as a joystick button also activates menu entries. */
++	if (!isGameThread && !delayButtons && g_joyPaths[joyIdx] && !strcmp(g_joyPaths[joyIdx], "e7:tilt"))
++		return 0;
++
+ 	//Delay the button pressed information in control assign mode to allow axis detection
+ 	//when we have axis which works also like a button
+-	const BOOL delayButtons = inControlAssignMode;
+ 	for (i = 0; i < numButtons; ++i)
+ 	{
+ 		BOOL ignore = false;
+@@ -734,7 +740,6 @@ MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceState(DirectInputDevice **this, u
+ 		}
+ 	}
+ 
+-	const BOOL isGameThread = (g_mainThread != SDL_ThreadID());
+ 	if (isGameThread || delayButtons || (numHats <= 0 && !joystickDisableAxesInMenu))
+ 	{
+ 		for (i = 0; i < numAxes; ++i)
+diff --git a/src/Glide2x.c b/src/Glide2x.c
+index 156ee5c..3d4d242 100644
+--- a/src/Glide2x.c
++++ b/src/Glide2x.c
+@@ -2,6 +2,9 @@
+ 
+ #include "Glide2x.h"
+ 
++/* fog tables kept expanded: the game alternates between two of them, every frame */
++#define FogTables 4
++
+ static inline void handleDpr();
+ static inline BOOL clearUnusedArea(int32_t xOffset, int32_t yOffset, int32_t visibleWidth, int32_t visibleHeight);
+ static inline void convertColor(GrColor_t color, uint8_t *alpha, float *r, float *g, float *b, float *a);
+@@ -85,13 +88,71 @@ REALIGN STDCALL void grFogTable(const GrFog_t ft[GR_FOG_TABLE_SIZE])
+ 
+ 	uint32_t i, j;
+ 
++	/* The game sets the same few tables over and over (two of them, alternately, every frame):
++	 * expanding one is 64K entries, so the last few are kept expanded and reused. The fog of
++	 * batched triangles is already in their vertices, so switching tables needs no flush. */
++	static GrFog_t cachedTables[FogTables][GR_FOG_TABLE_SIZE];
++	static uint32_t cachedCount, replaceNext;
++	uint32_t slot;
++	for (slot = 0; slot < cachedCount; ++slot)
++	{
++		if (memcmp(cachedTables[slot], ft, sizeof cachedTables[slot]) == 0)
++		{
++			g_fogTable = g_fogTables[slot];
++			return;
++		}
++	}
++	if (cachedCount < FogTables)
++		slot = cachedCount++;
++	else
++		slot = replaceNext++ % FogTables;
++	memcpy(cachedTables[slot], ft, sizeof cachedTables[slot]);
++	g_fogTable = g_fogTables[slot];
++
+ 	GrFog_t glideFogTable[GR_FOG_TABLE_SIZE + 1];
+ 	memcpy(glideFogTable, ft, GR_FOG_TABLE_SIZE * sizeof(GrFog_t));
+ 	glideFogTable[GR_FOG_TABLE_SIZE] = 255;
+ 
++	/* a + (uint32_t)(d * k) / len for k = 0, 1, ... (the arithmetic is unsigned, as in the
++	 * original expression), with the quotient and remainder stepped instead of dividing each
++	 * time: one division per segment at most, bit-exact with the per-entry division */
+ 	for (i = 0; i < GR_FOG_TABLE_SIZE; ++i)
+-		for (j = intStartEnd[i]; j < intStartEnd[i + 1]; ++j)
+-			g_fogTable[j] = (uint8_t)(glideFogTable[i] + (glideFogTable[i + 1] - glideFogTable[i]) * (j - intStartEnd[i]) / intEndMinusStart[i]);
++	{
++		const uint32_t a = glideFogTable[i], len = intEndMinusStart[i];
++		const int32_t d = (int32_t)glideFogTable[i + 1] - (int32_t)a;
++		uint32_t q = 0, r = 0;
++		j = intStartEnd[i];
++		if (j >= intStartEnd[i + 1])
++			continue;
++		g_fogTable[j++] = (uint8_t)a;                 /* k = 0 */
++		if (j >= intStartEnd[i + 1])
++			continue;
++		if (d >= 0)
++		{
++			/* N = d * k grows by d */
++			r = d;
++			while (r >= len) { r -= len; ++q; }
++			for (; j < intStartEnd[i + 1]; ++j)
++			{
++				g_fogTable[j] = (uint8_t)(a + q);
++				r += d;
++				while (r >= len) { r -= len; ++q; }
++			}
++		}
++		else
++		{
++			/* N = 2^32 - |d| * k (k >= 1) shrinks by |d| */
++			const uint32_t ad = -d, n1 = (uint32_t)d;
++			q = n1 / len;
++			r = n1 % len;
++			for (; j < intStartEnd[i + 1]; ++j)
++			{
++				g_fogTable[j] = (uint8_t)(a + q);
++				while (r < ad) { r += len; --q; }
++				r -= ad;
++			}
++		}
++	}
+ 
+ // 	printf("grFogTable\n");
+ }
+diff --git a/src/Glide2x/OpenGL1.c b/src/Glide2x/OpenGL1.c
+index ae1df66..5b32b92 100644
+--- a/src/Glide2x/OpenGL1.c
++++ b/src/Glide2x/OpenGL1.c
+@@ -25,7 +25,7 @@ typedef struct
+ } TextureInfo;
+ static TextureInfo textures[TextureMem >> 2];
+ 
+-static uint8_t *lfb, textureMem[TextureMem], g_fogTable[0x10000];
++static uint8_t *lfb, textureMem[TextureMem], g_fogTables[FogTables][0x10000], *g_fogTable = g_fogTables[0];
+ static uint32_t *palette, tmpTexture[0x400];
+ 
+ static PFNGLFOGCOORDFPROC p_glFogCoordf;
+diff --git a/src/Glide2x/OpenGL2.c b/src/Glide2x/OpenGL2.c
+index 7b20d76..0ba8e3c 100644
+--- a/src/Glide2x/OpenGL2.c
++++ b/src/Glide2x/OpenGL2.c
+@@ -1,6 +1,16 @@
+ // SPDX-License-Identifier: MIT
+ 
+ #include "../Glide2x.h"
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++# include "e7_host.h"
++# if defined(GLES2) && !defined(GLIDE_BATCHING)
++#  define GLIDE_TEXTURE_SLOTS 8
++/* the blend mode is a vertex attribute (see g_blendMode): changing it doesn't end the batch */
++#  define GLIDE_SHADER_BLEND
++/* textures up to 128 texels share a few big GL textures (see the texture pages) */
++#  define GLIDE_TEXTURE_PAGES
++# endif
++#endif
+ 
+ #include <SDL2/SDL_stdinc.h>
+ #include <SDL2/SDL_video.h>
+@@ -86,8 +96,43 @@ static inline void matrixOrtho(float left, float right, float bottom, float top,
+ 	g_matrix[14] = -(far + near) / fn;
+ }
+ 
++static inline void drawTriangles();
++/* E7_FLUSH_STATS (profile builds): why each batch was drawn, printed every 60 swaps */
++#ifdef E7_FLUSH_STATS
++# include <stdio.h>
++# include <string.h>
++enum { FW_OTHER, FW_SLOTS, FW_BLEND, FW_TEXEN, FW_CLIP, FW_CLEAR, FW_SWAP, FW_DEPTHMASK, FW_LINES, FW_FULL,
++       FW_FOGCOLOR, FW_FOGMODE, FW_UPLOAD, FW_PALETTE, FW_N };
++static const char *const g_flushNames[FW_N] = { "other", "slots", "blend", "texen", "clip", "clear", "swap",
++	"depthmask", "lines", "full", "fogcolor", "fogmode", "upload", "palette" };
++static unsigned g_flushWhy, g_flushCount[FW_N], g_flushFrames;
++static unsigned g_texSeenFrame[0x200000 >> 2], g_texFrameNo = 1, g_texDistinct, g_texSizes[9];
++static unsigned g_smallP8, g_smallUploads, g_smallPalette, g_bigUploads;
++static unsigned g_pageUploads, g_pageResets;
++# define WHY(n) (g_flushWhy = (n))
++#else
++# define WHY(n) ((void)0)
++#endif
++#ifdef GLIDE_BATCHING
++static void atlasDestroy();
++#endif
++
+ /* Shaders */
+ 
++#ifdef GLIDE_BATCHING
++/* Atlas coordinates need more than the 10-bit mantissa mediump may have (on PowerVR) */
++# ifdef GLES2
++#  define TC_PRECISION "highp "
++# else
++#  define TC_PRECISION ""
++# endif
++#endif
++#if defined(GLIDE_BATCHING) || defined(GLIDE_SHADER_BLEND)
++# define GLIDE_FOG_BLEND /* aFog: fog, then the blend mode */
++#endif
++
++/* GLIDE_SHADER_BLEND: the shaders get "#define SHADER_BLEND" when blending is done in them
++ * (blend.on); without it they are the plain shaders the E7 is known to take */
+ const char g_vShaderSrc[] =
+ #ifdef GLES2
+ 	"precision mediump float;"
+@@ -98,20 +143,49 @@ const char g_vShaderSrc[] =
+ 	"attribute vec4 aPosition;"
+ 	"attribute vec4 aTexCoord;"
+ 	"attribute vec4 aColor;"
++#ifdef GLIDE_SHADER_BLEND
++	"\n#ifdef SHADER_BLEND\n"
++	"attribute vec4 aFog;"
++	"varying vec4 vFog;"
++	"\n#else\n"
+ 	"attribute float aFog;"
+-
++	"varying float vFog;"
++	"\n#endif\n"
++#elif defined(GLIDE_FOG_BLEND)
++	"attribute vec4 aFog;"
++	"varying vec4 vFog;"
++#else
++	"attribute float aFog;"
++	"varying float vFog;"
++#endif
++#ifdef GLIDE_BATCHING
++	"attribute vec4 aTexRect;"
++	"varying " TC_PRECISION "vec4 vTexRect;"
++	"varying " TC_PRECISION "vec4 vTexCoord;"
++#else
+ 	"varying vec4 vTexCoord;"
++#endif
+ 	"varying vec4 vColor;"
+-	"varying float vFog;"
+ 
+ 	"uniform mat4 uMatrix;"
+ 
+ 	"void main()"
+ 	"{"
++#ifdef GLIDE_BATCHING
++		"vTexRect = aTexRect;"
++#endif
++		"\n#ifdef PERSPECTIVE_W\n"
++		/* the real w in the position: the GPU interpolates perspective correct, the fragment
++		 * shader no longer divides by q (aTexCoord.q is 1/w, st are s/w and t/w) */
++		"highp float w = 1.0 / max(aTexCoord.q, 1.0e-6);"
++		"vTexCoord = vec4(aTexCoord.st * w, aTexCoord.p, 1.0);"
++		"gl_Position = (uMatrix * aPosition) * w;"
++		"\n#else\n"
+ 		"vTexCoord = aTexCoord;"
++		"gl_Position = uMatrix * aPosition;"
++		"\n#endif\n"
+ 		"vColor = aColor;"
+ 		"vFog = aFog;"
+-		"gl_Position = uMatrix * aPosition;"
+ 	"}"
+ ;
+ const char g_fShaderSrc[] =
+@@ -121,26 +195,114 @@ const char g_fShaderSrc[] =
+ 	"#version 110\n"
+ #endif
+ 
++#ifdef GLIDE_BATCHING
++	"varying " TC_PRECISION "vec4 vTexRect;"
++	"varying " TC_PRECISION "vec4 vTexCoord;"
++#else
+ 	"varying vec4 vTexCoord;"
++#endif
+ 	"varying vec4 vColor;"
++#ifdef GLIDE_SHADER_BLEND
++	"\n#ifdef SHADER_BLEND\n"
++	"varying vec4 vFog;" /* fog, then the blend mode: premultiply, alpha from source, constant alpha */
++	"\n#else\n"
++	"varying float vFog;"
++	"\n#endif\n"
++#elif defined(GLIDE_FOG_BLEND)
++	"varying vec4 vFog;"
++#else
+ 	"varying float vFog;"
++#endif
+ 
+ 	"uniform sampler2D uTextureSampler;"
++#ifdef GLIDE_TEXTURE_SLOTS
++	"\n#ifdef GLIDE_MULTI_TEXTURE\n"
++	"uniform sampler2D uTexture1;"
++	"\n#if GLIDE_MULTI_TEXTURE >= 4\n"
++	"uniform sampler2D uTexture2, uTexture3;"
++	"\n#endif\n"
++	"\n#if GLIDE_MULTI_TEXTURE == 8\n"
++	"uniform sampler2D uTexture4, uTexture5, uTexture6, uTexture7;"
++	"\n#endif\n"
++	"lowp vec4 batchSample()"
++	"{"
++		"\n#ifdef PERSPECTIVE_W\n"
++		"mediump vec2 uv = vTexCoord.st;"
++		"\n#else\n"
++		"mediump vec2 uv = vTexCoord.st / vTexCoord.q;"
++		"\n#endif\n"
++		"\n#if GLIDE_MULTI_TEXTURE == 8\n"
++		"if (vTexCoord.p >= 3.5) {"
++			"if (vTexCoord.p < 5.5) {"
++				"if (vTexCoord.p < 4.5) return texture2D(uTexture4, uv);"
++				"return texture2D(uTexture5, uv);"
++			"}"
++			"if (vTexCoord.p < 6.5) return texture2D(uTexture6, uv);"
++			"return texture2D(uTexture7, uv);"
++		"}"
++		"\n#endif\n"
++		"\n#if GLIDE_MULTI_TEXTURE == 2\n"
++		"if (vTexCoord.p < 0.5) return texture2D(uTextureSampler, uv);"
++		"return texture2D(uTexture1, uv);"
++		"\n#else\n"
++		"if (vTexCoord.p < 1.5) {"
++			"if (vTexCoord.p < 0.5) return texture2D(uTextureSampler, uv);"
++			"return texture2D(uTexture1, uv);"
++		"}"
++		"if (vTexCoord.p < 2.5) return texture2D(uTexture2, uv);"
++		"return texture2D(uTexture3, uv);"
++		"\n#endif\n"
++	"}"
++	"\n#endif\n"
++#endif
+ 	"uniform float uTextureEnabled;"
+ 	"uniform float uFogEnabled;"
+ 	"uniform vec3 uFogColor;"
+ 
+ 	"void main()"
+ 	"{"
++#ifdef GLIDE_BATCHING
++		/* the texture's slot in the atlas, inset by half a texel: CLAMP_TO_EDGE of a lone texture */
++		"vec4 texture = uTextureEnabled * texture2D(uTextureSampler, clamp(vTexCoord.st / vTexCoord.p, vTexRect.xy, vTexRect.zw));"
++#else
++# ifdef GLIDE_TEXTURE_SLOTS
++		"\n#ifdef GLIDE_MULTI_TEXTURE\n"
++		"vec4 texture = uTextureEnabled > 0.5 ? batchSample() : vec4(0.0);"
++		"\n#else\n"
++# endif
++		"\n#ifdef PERSPECTIVE_W\n"
++		"vec4 texture = uTextureEnabled * texture2D(uTextureSampler, vTexCoord.st);"
++		"\n#else\n"
+ 		"vec4 texture = uTextureEnabled * texture2D(uTextureSampler, vTexCoord.st / vTexCoord.q);"
++		"\n#endif\n"
++# ifdef GLIDE_TEXTURE_SLOTS
++		"\n#endif\n"
++# endif
++#endif
+ 		"vec4 ret = vColor * ((1.0 - uTextureEnabled) + texture);"
+ 
+ 		"if (ret.a <= 16.0 / 255.0)"
+ 			"discard;"
+ 
++#if defined(GLIDE_SHADER_BLEND)
++		"\n#ifdef SHADER_BLEND\n"
++		"ret.rgb = mix(uFogColor, ret.rgb, 1.0 - (1.0 - vFog.x) * uFogEnabled);"
++		/* blending is fixed to (ONE, ONE_MINUS_SRC_ALPHA), the game's blend modes are made here */
++		"gl_FragColor = vec4(ret.rgb * mix(1.0, ret.a, vFog.y), ret.a * vFog.z + vFog.w);"
++		"\n#else\n"
++		"ret.rgb = mix(uFogColor, ret.rgb, 1.0 - (1.0 - vFog) * uFogEnabled);"
++		"gl_FragColor = ret;"
++		"\n#endif\n"
++#elif defined(GLIDE_FOG_BLEND)
++		"ret.rgb = mix(uFogColor, ret.rgb, 1.0 - (1.0 - vFog.x) * uFogEnabled);"
++
++		/* blending is fixed to (ONE, ONE_MINUS_SRC_ALPHA), the game's blend modes are made here */
++		"gl_FragColor = vec4(ret.rgb * mix(1.0, ret.a, vFog.y), ret.a * vFog.z + vFog.w);"
++#else
+ 		"ret.rgb = mix(uFogColor, ret.rgb, 1.0 - (1.0 - vFog) * uFogEnabled);"
+ 
+ 		"gl_FragColor = ret;"
++#endif
+ 	"}"
+ ;
+ 
+@@ -181,6 +343,20 @@ const char g_fShaderDispSrc[] =
+ 		"gl_FragColor = texture;"
+ 	"}"
+ ;
++/* gamma 1: a plain copy (pow is three logs and three exps a pixel on the E7's GPU) */
++const char g_fShaderDispPlainSrc[] =
++#ifdef GLES2
++	"precision mediump float;"
++#else
++	"#version 110\n"
++#endif
++	"varying vec2 vTexCoord;"
++	"uniform sampler2D uTextureSampler;"
++	"void main()"
++	"{"
++		"gl_FragColor = texture2D(uTextureSampler, vTexCoord);"
++	"}"
++;
+ 
+ #define MaxTriangles 0x000400
+ #define TextureMem   0x200000
+@@ -197,7 +373,11 @@ typedef struct
+ } ColorValues;
+ typedef struct
+ {
++#ifdef GLIDE_FOG_BLEND
++	uint8_t vertex[3][4]; /* fog, blend mode (see g_blendMode) */
++#else
+ 	uint8_t vertex[3];
++#endif
+ } FogCoord;
+ typedef struct
+ {
+@@ -213,11 +393,26 @@ typedef struct
+ 		float x, y, z;
+ 	} vertex[3];
+ } Vertices;
+-static ColorValues g_colorValues[MaxTriangles];
+-static FogCoord g_fogCoord[MaxTriangles];
++#ifdef GLIDE_BATCHING
++/* one interleaved vertex (40 bytes; five separate arrays took 52): a triangle fills ~4 cache
++ * lines in one stream instead of 5 partial ones in five */
++typedef struct
++{
++	float x, y, z;       /* z: 1/w */
++	float s, t, q;
++	uint16_t rect[4];    /* the texture's atlas slot, normalized: minS, minT, maxS, maxT */
++	uint8_t color[4];
++	uint8_t fog[4];      /* fog, blend mode (see g_blendMode) */
++} BatchVertex;
++static BatchVertex g_batch[MaxTriangles * 3];
++#else
++static ColorValues g_colorValues[MaxTriangles] __attribute__((aligned(4)));
++static FogCoord g_fogCoord[MaxTriangles] __attribute__((aligned(4)));
+ static TextureCoord g_textureCoord[MaxTriangles];
+ static Vertices g_vertices[MaxTriangles];
+ 
++#endif
++
+ static float g_textureCoordDisp[4][2] = {
+ 	{0.0f, 1.0f},
+ 	{0.0f, 0.0f},
+@@ -236,13 +431,204 @@ typedef struct
+ 	void *data;
+ 	void *palette;
+ 	GrTextureFormat_t fmt;
+-	uint32_t size;
++	uint16_t size;
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	uint16_t storageSize;
++	uint16_t storageType; /* GL type of the storage: 565, 5551 or 4444 */
++#endif
+ 	uint32_t id;
++#ifdef GLIDE_BATCHING
++	uint32_t atlas; /* 1 + index in g_atlasUsers, 0: not in the atlas */
++#endif
++#ifdef GLIDE_TEXTURE_PAGES
++	uint32_t gen;       /* counts the downloads: a page entry of an older one is stale */
++	uint32_t downloadFrame, queuedFrame; /* g_pageFrame of the last download, of the last queuing */
++	uint16_t pageEntry; /* 1 + the entry last used for it (a hint, checked) */
++#endif
+ } TextureInfo;
+ static TextureInfo g_textures[TextureMem >> 2];
+ 
+-static uint8_t *g_lfb, g_textureMem[TextureMem], g_fogTable[0x10000];
+-static uint32_t *g_palette, g_tmpTexture[0x400];
++static uint8_t *g_lfb, g_textureMem[TextureMem], g_fogTables[FogTables][0x10000], *g_fogTable = g_fogTables[0];
++static uint32_t *g_palette, g_tmpTexture[256 * 256];
++#ifdef E7_TRACE
++volatile unsigned e7_texture_phase, e7_texture_uploads;
++#endif
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++static unsigned graphicsProgress;
++static unsigned renderDraws, renderUploads, renderSize, renderTextureSlots;
++static unsigned renderPaletteUploads, renderPageUploads, renderPages, renderTextureBytes;
++/* fast counter ticks the game thread spent in the GL calls (all of them, not sampled) */
++static unsigned renderDrawTicks, renderUploadTicks, renderBlitTicks, renderGamma;
++static unsigned renderFinishTicks, renderFinishCount;
++static unsigned *g_drawTimer = &renderDrawTicks;
++#define GL_TIMED(counter, call) do { \
++	const unsigned timedStart_ = e7host_profile_ticks(); \
++	call; \
++	__atomic_store_n(&(counter), (counter) + (e7host_profile_ticks() - timedStart_), __ATOMIC_RELAXED); \
++} while (0)
++/* a texture of its own got storage of this size (0: none) */
++static void countTextureStorage(unsigned oldSize, unsigned newSize)
++{
++	/* textures are stored at 16 bits a pixel (4.7.64: the E7's 32 MB of GPU memory ran out) */
++	__atomic_store_n(&renderTextureBytes, renderTextureBytes + newSize * newSize * 2 - oldSize * oldSize * 2, __ATOMIC_RELAXED);
++}
++static int fastRenderHeight;
++static int renderProfiling;
++static E7ProfileTimes profileTimes[E7ProfileCount];
++static unsigned profileCountdown[E7ProfileCount];
++
++void e7_set_render_profiling(int enabled)
++{
++	renderProfiling = enabled;
++}
++
++void e7_render_profile(E7ProfileTimes times[E7ProfileCount])
++{
++	unsigned i;
++	for (i = 0; i < E7ProfileCount; ++i)
++	{
++		times[i].samples = __atomic_load_n(&profileTimes[i].samples, __ATOMIC_ACQUIRE);
++		times[i].ticks = __atomic_load_n(&profileTimes[i].ticks, __ATOMIC_RELAXED);
++	}
++}
++
++static inline BOOL profileCall(unsigned category)
++{
++	if (!renderProfiling)
++		return false;
++	if (profileCountdown[category] != 0)
++	{
++		--profileCountdown[category];
++		return false;
++	}
++	profileCountdown[category] = 46;
++	return true;
++}
++
++static inline void profileDone(unsigned category, unsigned started)
++{
++	E7ProfileTimes *const time = &profileTimes[category];
++	const unsigned elapsed = e7host_profile_ticks() - started;
++	__atomic_store_n(&time->ticks, time->ticks + elapsed, __ATOMIC_RELAXED);
++	__atomic_store_n(&time->samples, time->samples + 1, __ATOMIC_RELEASE);
++}
++
++#define PROFILE_BEGIN(category) \
++	const BOOL profiling = profileCall(category); \
++	const unsigned profileStart = profiling ? e7host_profile_ticks() : 0
++#define PROFILE_END(category) do { if (profiling) profileDone(category, profileStart); } while (0)
++
++#if defined(GLIDE_TEXTURE_PAGES)
++static void pagesDestroy(void);
++static unsigned g_pageCount;
++#endif
++unsigned e7_render_release_gpu(void)
++{
++#if defined(GLIDE_TEXTURE_PAGES)
++	const unsigned pages = g_pageCount;
++	glFinish();
++	pagesDestroy();
++	glBindTexture(GL_TEXTURE_2D, 0);
++	glFinish();
++	return pages;
++#else
++	return 0;
++#endif
++}
++void e7_render_stats(E7RenderStats *stats)
++{
++	const unsigned size = __atomic_load_n(&renderSize, __ATOMIC_RELAXED);
++	stats->width = size >> 16;
++	stats->height = size & 0xFFFF;
++	stats->draws = __atomic_load_n(&renderDraws, __ATOMIC_RELAXED);
++	stats->uploads = __atomic_load_n(&renderUploads, __ATOMIC_RELAXED);
++	stats->textureSlots = __atomic_load_n(&renderTextureSlots, __ATOMIC_RELAXED);
++	stats->paletteUploads = __atomic_load_n(&renderPaletteUploads, __ATOMIC_RELAXED);
++	stats->pages = __atomic_load_n(&renderPages, __ATOMIC_RELAXED);
++	stats->pageUploads = __atomic_load_n(&renderPageUploads, __ATOMIC_RELAXED);
++	stats->textureKB = __atomic_load_n(&renderTextureBytes, __ATOMIC_RELAXED) >> 10;
++	stats->drawTicks = __atomic_load_n(&renderDrawTicks, __ATOMIC_RELAXED);
++	stats->uploadTicks = __atomic_load_n(&renderUploadTicks, __ATOMIC_RELAXED);
++	stats->blitTicks = __atomic_load_n(&renderBlitTicks, __ATOMIC_RELAXED);
++	stats->gamma100 = __atomic_load_n(&renderGamma, __ATOMIC_RELAXED);
++	stats->finishTicks = __atomic_load_n(&renderFinishTicks, __ATOMIC_RELAXED);
++	stats->finishCount = __atomic_load_n(&renderFinishCount, __ATOMIC_RELAXED);
++}
++
++void e7_set_fast_render_height(int height)
++{
++	__atomic_store_n(&fastRenderHeight, height, __ATOMIC_RELAXED);
++}
++
++/* The render thread is the sole writer of the counters. */
++static inline void countRenderCall(unsigned *counter)
++{
++	__atomic_store_n(counter, __atomic_load_n(counter, __ATOMIC_RELAXED) + 1,
++	                 __ATOMIC_RELAXED);
++}
++
++unsigned e7_graphics_progress(void)
++{
++	return __atomic_load_n(&graphicsProgress, __ATOMIC_ACQUIRE);
++}
++
++/* The GL thread is the sole writer. An odd value marks graphics work in progress. */
++static void advanceGraphicsProgress(void)
++{
++	const unsigned next = __atomic_load_n(&graphicsProgress, __ATOMIC_RELAXED) + 1;
++	__atomic_store_n(&graphicsProgress, next, __ATOMIC_RELEASE);
++}
++
++/* Reserve names before the first swap. Reserving them during startup texture loading
++ * stalled in glGenTextures on the E7. Storage is allocated when each texture is used. */
++static GLuint textureNames[256];
++static unsigned textureNameCount;
++
++static void reserveTextureNames(void)
++{
++	memset(textureNames, 0, sizeof(textureNames));
++	glGenTextures(sizeof(textureNames) / sizeof(textureNames[0]), textureNames);
++	textureNameCount = sizeof(textureNames) / sizeof(textureNames[0]);
++}
++#else
++#define PROFILE_BEGIN(category) ((void)0)
++#define PROFILE_END(category) ((void)0)
++#endif
++#if defined(GLIDE_BATCHING) || defined(GLIDE_NO_TEXTURE_ATLAS)
++/* grTexDownloadMipMap has already converted the packed colors to GL's channel order. */
++static BOOL textureToRgba(const TextureInfo *ti, uint32_t *rgba)
++{
++	const uint16_t *in = (const uint16_t *)ti->data;
++	uint32_t i, n = ti->size * ti->size;
++	switch (ti->fmt)
++	{
++		case GR_TEXFMT_RGB_565:
++			for (i = 0; i < n; ++i)
++			{
++				const uint32_t v = in[i], r = v >> 11, g = (v >> 5) & 0x3F, b = v & 0x1F;
++				rgba[i] = ((r << 3) | (r >> 2)) | (((g << 2) | (g >> 4)) << 8) | (((b << 3) | (b >> 2)) << 16) | 0xFF000000u;
++			}
++			break;
++		case GR_TEXFMT_ARGB_1555:
++			for (i = 0; i < n; ++i)
++			{
++				const uint32_t v = in[i], r = v >> 11, g = (v >> 6) & 0x1F, b = (v >> 1) & 0x1F;
++				rgba[i] = ((r << 3) | (r >> 2)) | (((g << 3) | (g >> 2)) << 8) | (((b << 3) | (b >> 2)) << 16) | ((v & 1) ? 0xFF000000u : 0);
++			}
++			break;
++		case GR_TEXFMT_ARGB_4444:
++			for (i = 0; i < n; ++i)
++			{
++				const uint32_t v = in[i];
++				rgba[i] = ((v >> 12) * 0x11) | (((v >> 8) & 0xF) * 0x11 << 8) | (((v >> 4) & 0xF) * 0x11 << 16) | ((v & 0xF) * 0x11u << 24);
++			}
++			break;
++		default:
++			return false;
++	}
++	return true;
++}
++#endif
+ static uint32_t g_trianglesCount;
+ 
+ static SDL_GLContext g_glCtx;
+@@ -253,17 +639,30 @@ extern SDL_Window *sdlWin;
+ 
+ /* GLSL game */
+ static GLuint g_vShader, g_fShader, g_shaderProgram;
++/* The current batch holds lines instead of triangles. */
++static BOOL g_batchLines;
++#ifdef GLIDE_BATCHING
++static GLint g_aTexRectLoc;
++#endif
+ static GLint g_aPositionLoc, g_aTexCoordLoc, g_aColorLoc, g_aFogLoc, g_uMatrixLoc, g_uTextureEnabledLoc, g_uFogEnabledLoc, g_uFogColorLoc;
+ 
+ /* GLSL display */
+ static GLuint g_vShaderDisp, g_fShaderDisp, g_shaderProgramDisp;
++static BOOL g_dispPlain; /* the display program copies without gamma */
+ static GLint g_aPositionLocDisp, g_aTexCoordLocDisp, g_uGammaLocDisp;
+ 
+ /* Framebuffer */
+ static uint32_t g_framebuffer;
+ static uint32_t g_framebufferTexture;
+ static uint32_t g_framebufferDepth;
+-static int32_t  g_framebufferHeight;
++static int32_t  g_framebufferHeight, g_framebufferWidth;
++static GLint    g_gameView[4]; /* the viewport and scissor grClipWindow set */
++/* Keep the 3D framebuffer across a single frame without a projection, such as a fade. */
++static unsigned g_framesSinceProjection = 2;
++static BOOL g_wideNow;
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++static int g_fastHeight;
++#endif
+ 
+ /* GLSL config */
+ static BOOL g_textureEnabled;
+@@ -272,8 +671,99 @@ static float g_fogColor[3];
+ static float g_gammaValue;
+ 
+ /* GL config */
+-static BOOL g_depthMask;
++static BOOL g_depthMask = true; /* the GL default */
+ static GLenum g_blendFuncDFactor;
++static BOOL g_blendFuncSet;      /* GL starts with (ONE, ZERO): the first call always sets it */
++#ifdef GLIDE_TEXTURE_PAGES
++/* Switches, files in the data folder read once. nopages.on: no texture pages; blend.on: the
++ * blending is done in the shader (fewer draw calls). A heavier fragment shader (a clamp per
++ * pixel, highp) froze the E7 or drew black specks, so the default shaders are the plain ones. */
++static BOOL g_pagesOn = true, g_shaderBlend = false, g_switchesRead;
++/* nopersp.on: w = 1 in the vertices and a division by q per pixel, as up to 4.7.41 */
++static BOOL g_perspectiveW = true;
++/* slots2.on / slots4.on: fewer textures a batch (one would need the pages bound elsewhere). The shader picks the texture with a
++ * branch per pixel, which the GPU may run as reads of all of them (the profile model: 6.5 reads
++ * a pixel with 8); fewer slots, cheaper pixels, more draw calls. NFS_SLOTS does the same. */
++static unsigned g_slotSwitch = GLIDE_TEXTURE_SLOTS;
++static char g_shaderDefines[64];
++#endif
++#ifdef GLIDE_FOG_BLEND
++/* The blend modes as factors for the shader's output (premultiply, alpha from source, constant
++ * alpha), blended with (ONE, ONE_MINUS_SRC_ALPHA): changing the mode doesn't end the batch.
++ *   (ONE, ZERO), the GL default:   (rgb, 1)
++ *   (SRC_ALPHA, ZERO):             (rgb * a, 1)
++ *   (SRC_ALPHA, ONE):              (rgb * a, 0)        -> rgb * a + dst
++ *   (SRC_ALPHA, ONE_MINUS_SRC_ALPHA): (rgb * a, a)     -> rgb * a + dst * (1 - a)
++ * (the framebuffer has no alpha, so only the color result matters) */
++static uint8_t g_blendMode[3] = {0, 0, 255};
++#endif
++#ifdef GLIDE_SHADER_BLEND
++static void setGlBlendFunc(void)
++{
++	if (g_shaderBlend)
++		glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
++	else if (g_blendFuncSet)
++		glBlendFunc(GL_SRC_ALPHA, g_blendFuncDFactor);
++	else
++		glBlendFunc(GL_ONE, GL_ZERO);
++}
++#endif
++#ifdef GLIDE_TEXTURE_PAGES
++static void readRenderSwitches(void)
++{
++	FILE *f;
++	if (g_switchesRead)
++		return;
++	g_switchesRead = true;
++	if ((f = fopen("nopages.on", "rb")) != NULL)
++		g_pagesOn = false, fclose(f);
++	if ((f = fopen("blend.on", "rb")) != NULL)
++		g_shaderBlend = true, fclose(f);
++	if (getenv("NFS_BLEND"))
++		g_shaderBlend = atoi(getenv("NFS_BLEND")) != 0;
++	if ((f = fopen("nopersp.on", "rb")) != NULL)
++		g_perspectiveW = false, fclose(f);
++	{
++		static const unsigned counts[] = {2, 4};
++		static const char *const names[] = {"slots2.on", "slots4.on"};
++		unsigned k;
++		for (k = 0; k < 2; ++k)
++			if ((f = fopen(names[k], "rb")) != NULL)
++			{
++				g_slotSwitch = counts[k], fclose(f);
++				break;
++			}
++		if (getenv("NFS_SLOTS"))
++			g_slotSwitch = (unsigned)atoi(getenv("NFS_SLOTS"));
++		if (g_slotSwitch != 2 && g_slotSwitch != 4)
++			g_slotSwitch = GLIDE_TEXTURE_SLOTS;
++	}
++	snprintf(g_shaderDefines, sizeof g_shaderDefines, "%s%s",
++	         g_shaderBlend ? "#define SHADER_BLEND\n" : "", g_perspectiveW ? "#define PERSPECTIVE_W\n" : "");
++	if ((f = fopen("render.log", "wb")) != NULL)
++	{
++		fprintf(f, "texture pages %s, shader blending %s, perspective w %s, texture slots %u\n", g_pagesOn ? "on" : "off",
++		        g_shaderBlend ? "on" : "off", g_perspectiveW ? "on" : "off", g_slotSwitch);
++		fclose(f);
++	}
++}
++#endif
++
++/* The game sets the same state over and over (the same texture, fog color, ...), and every
++ * state call flushes the triangle batch: skipping the calls that change nothing keeps the
++ * batches long, which matters a lot on GPUs with a costly draw call (mobile). */
++#define TEXTURE_UNKNOWN 0xFFFFFFFFu
++static GLuint g_boundTexture = TEXTURE_UNKNOWN; /* game texture bound to GL_TEXTURE_2D */
++static int32_t g_clipWindow[5] = {-1};          /* last grClipWindow + framebuffer height */
++
++#ifdef GLIDE_TEXTURE_SLOTS
++/* Batch consecutive primitives in their original order across multiple texture units. */
++static unsigned g_textureSlotLimit;
++static GLuint g_selectedTexture;
++static GLuint g_batchTextures[GLIDE_TEXTURE_SLOTS];
++static unsigned g_batchTextureMask;
++static GLuint g_extraBoundTextures[GLIDE_TEXTURE_SLOTS - 1];
++#endif
+ 
+ static BOOL checkShaderCompilation(GLuint shader)
+ {
+@@ -316,8 +806,11 @@ static BOOL checkShaderProgram(GLuint program)
+ 	return true;
+ }
+ 
+-static inline BOOL loadShaders()
++static BOOL loadGameShaders(unsigned textureSlots)
+ {
++#ifndef GLIDE_TEXTURE_SLOTS
++	(void)textureSlots;
++#endif
+ 	{
+ 		const GLint vShaderLen = sizeof(g_vShaderSrc) - 1;
+ 		const GLint fShaderLen = sizeof(g_fShaderSrc) - 1;
+@@ -328,8 +821,32 @@ static inline BOOL loadShaders()
+ 		g_vShader = glCreateShader(GL_VERTEX_SHADER);
+ 		g_fShader = glCreateShader(GL_FRAGMENT_SHADER);
+ 
++#ifdef GLIDE_SHADER_BLEND
++		const GLchar *blendDefine = g_shaderDefines;
++		{
++			const GLchar *sources[] = {blendDefine, vShaderSrc};
++			glShaderSource(g_vShader, 2, sources, NULL);
++		}
++#else
++		const GLchar *blendDefine = "";
+ 		glShaderSource(g_vShader, 1, &vShaderSrc, &vShaderLen);
+-		glShaderSource(g_fShader, 1, &fShaderSrc, &fShaderLen);
++#endif
++#ifdef GLIDE_TEXTURE_SLOTS
++		if (textureSlots > 1)
++		{
++			const GLchar *define = textureSlots == 8 ? "#define GLIDE_MULTI_TEXTURE 8\n" :
++			                       textureSlots == 4 ? "#define GLIDE_MULTI_TEXTURE 4\n"
++			                                         : "#define GLIDE_MULTI_TEXTURE 2\n";
++			const GLchar *sources[] = {blendDefine, define, fShaderSrc};
++			glShaderSource(g_fShader, 3, sources, NULL);
++		}
++		else
++#endif
++		{
++			const GLchar *sources[] = {blendDefine, fShaderSrc};
++			(void)fShaderLen;
++			glShaderSource(g_fShader, 2, sources, NULL);
++		}
+ 
+ 		glCompileShader(g_vShader);
+ 		if (!checkShaderCompilation(g_vShader))
+@@ -351,6 +868,9 @@ static inline BOOL loadShaders()
+ 		g_aTexCoordLoc = glGetAttribLocation(g_shaderProgram, "aTexCoord");
+ 		g_aColorLoc = glGetAttribLocation(g_shaderProgram, "aColor");
+ 		g_aFogLoc = glGetAttribLocation(g_shaderProgram, "aFog");
++#ifdef GLIDE_BATCHING
++		g_aTexRectLoc = glGetAttribLocation(g_shaderProgram, "aTexRect");
++#endif
+ 		g_uMatrixLoc = glGetUniformLocation(g_shaderProgram, "uMatrix");
+ 
+ 		g_uTextureEnabledLoc = glGetUniformLocation(g_shaderProgram, "uTextureEnabled");
+@@ -359,15 +879,61 @@ static inline BOOL loadShaders()
+ 
+ 		glUseProgram(g_shaderProgram);
+ 		glUniform1i(glGetUniformLocation(g_shaderProgram, "uTextureSampler"), 0);
++#ifdef GLIDE_TEXTURE_SLOTS
++		if (textureSlots > 1)
++		{
++			GLchar name[] = "uTexture1";
++			unsigned slot;
++			for (slot = 1; slot < textureSlots; ++slot)
++			{
++				name[8] = '0' + slot;
++				glUniform1i(glGetUniformLocation(g_shaderProgram, name), slot);
++			}
++		}
++#endif
+ 		glUseProgram(0);
+ 	}
++	return true;
++}
++
++static BOOL loadShaders()
++{
++#ifdef GLIDE_TEXTURE_PAGES
++	readRenderSwitches();
++#endif
++#ifdef GLIDE_TEXTURE_SLOTS
++	g_textureSlotLimit = GLIDE_TEXTURE_SLOTS;
++#ifdef GLIDE_TEXTURE_PAGES
++	g_textureSlotLimit = g_slotSwitch;
++#endif
++	for (; g_textureSlotLimit >= 2; g_textureSlotLimit /= 2)
++	{
++		if (loadGameShaders(g_textureSlotLimit))
++			break;
++		if (g_shaderProgram)
++			glDeleteProgram(g_shaderProgram);
++		glDeleteShader(g_fShader);
++		glDeleteShader(g_vShader);
++		g_shaderProgram = 0;
++	}
++	if (g_textureSlotLimit < 2)
++	{
++		g_textureSlotLimit = 1;
++		if (!loadGameShaders(1))
++			return false;
++	}
++#else
++	if (!loadGameShaders(1))
++		return false;
++#endif
+ 
+ 	{
++		g_dispPlain = g_gammaValue == 1.0f;
+ 		const GLint vShaderLen = sizeof(g_vShaderDispSrc) - 1;
+-		const GLint fShaderLen = sizeof(g_fShaderDispSrc) - 1;
++		const GLint fShaderLen = g_dispPlain ? sizeof(g_fShaderDispPlainSrc) - 1 : sizeof(g_fShaderDispSrc) - 1;
+ 
+ 		const GLchar *vShaderSrc = g_vShaderDispSrc;
+-		const GLchar *fShaderSrc = g_fShaderDispSrc;
++		const GLchar *fShaderSrc = g_dispPlain ? g_fShaderDispPlainSrc : g_fShaderDispSrc;
+ 
+ 		g_vShaderDisp = glCreateShader(GL_VERTEX_SHADER);
+ 		g_fShaderDisp = glCreateShader(GL_FRAGMENT_SHADER);
+@@ -422,15 +988,27 @@ static void destroyFrameBuffer()
+ 		g_framebuffer = 0;
+ 	}
+ 	g_framebufferHeight = 0;
++	g_framebufferWidth = 0;
+ }
+ static void createFrameBuffer()
+ {
+ 	int32_t shorterEdge = fixedFramebufferSize ? SDL_min(initialWinWidth, initialWinHeight) : SDL_min(winWidth, winHeight);
+-	if (g_framebufferHeight == shorterEdge)
+-		return;
+-
++	/* Limit the 3D scene height and keep the original output aspect. */
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	if (g_fastHeight)
++		shorterEdge = SDL_min(shorterEdge, g_fastHeight);
++#endif
+ 	int32_t w = shorterEdge * 4 / 3;
+ 	int32_t h = shorterEdge;
++	if (g_wideNow)
++	{
++		const int32_t ww = fixedFramebufferSize ? initialWinWidth : winWidth;
++		const int32_t wh = fixedFramebufferSize ? initialWinHeight : winHeight;
++		if (ww * 3 > wh * 4)
++			w = shorterEdge * ww / wh;
++	}
++	if (g_framebufferHeight == shorterEdge && g_framebufferWidth == w)
++		return;
+ 
+ 	destroyFrameBuffer();
+ 
+@@ -439,13 +1017,22 @@ static void createFrameBuffer()
+ 
+ 	glGenTextures(1, &g_framebufferTexture);
+ 	glBindTexture(GL_TEXTURE_2D, g_framebufferTexture);
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, NULL);
++#else
+ 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
+-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, (!fixedFramebufferSize || !framebufferLinearFiltering) ? GL_NEAREST : GL_LINEAR);
++#endif
++	BOOL upscaleLinear = fixedFramebufferSize && framebufferLinearFiltering;
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	upscaleLinear = upscaleLinear || g_fastHeight != 0;
++#endif
++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, upscaleLinear ? GL_LINEAR : GL_NEAREST);
+ 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+ 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+ 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+ 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_framebufferTexture, 0);
+ 	glBindTexture(GL_TEXTURE_2D, 0);
++	g_boundTexture = TEXTURE_UNKNOWN;
+ 
+ 	glGenRenderbuffers(1, &g_framebufferDepth);
+ 	glBindRenderbuffer(GL_RENDERBUFFER, g_framebufferDepth);
+@@ -460,6 +1047,16 @@ static void createFrameBuffer()
+ 	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, g_framebufferDepth);
+ 	glBindRenderbuffer(GL_RENDERBUFFER, 0);
+ 
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
++	{
++		/* 565 not renderable here: 8 bits a channel as before */
++		glBindTexture(GL_TEXTURE_2D, g_framebufferTexture);
++		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
++		glBindTexture(GL_TEXTURE_2D, 0);
++		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_framebufferTexture, 0);
++	}
++#endif
+ 	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+ 	{
+ 		framebufferError = true;
+@@ -467,6 +1064,10 @@ static void createFrameBuffer()
+ 	}
+ 
+ 	g_framebufferHeight = shorterEdge;
++	g_framebufferWidth = w;
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	__atomic_store_n(&renderSize, ((unsigned)w << 16) | (unsigned)h, __ATOMIC_RELAXED);
++#endif
+ }
+ 
+ static void useGameProgram(BOOL gameProgram)
+@@ -488,10 +1089,25 @@ static void useGameProgram(BOOL gameProgram)
+ 		glEnableVertexAttribArray(g_aColorLoc);
+ 		glEnableVertexAttribArray(g_aFogLoc);
+ 
++#ifdef GLIDE_BATCHING
++		glVertexAttribPointer(g_aPositionLoc, 3, GL_FLOAT, GL_FALSE, sizeof(BatchVertex), &g_batch[0].x);
++		glVertexAttribPointer(g_aTexCoordLoc, 3, GL_FLOAT, GL_FALSE, sizeof(BatchVertex), &g_batch[0].s);
++		glVertexAttribPointer(g_aColorLoc, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(BatchVertex), g_batch[0].color);
++		glVertexAttribPointer(g_aFogLoc, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(BatchVertex), g_batch[0].fog);
++		glEnableVertexAttribArray(g_aTexRectLoc);
++		glVertexAttribPointer(g_aTexRectLoc, 4, GL_UNSIGNED_SHORT, GL_TRUE, sizeof(BatchVertex), g_batch[0].rect);
++		glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
++#else
+ 		glVertexAttribPointer(g_aPositionLoc, 3, GL_FLOAT, GL_FALSE, 0, g_vertices);
+ 		glVertexAttribPointer(g_aTexCoordLoc, 4, GL_FLOAT, GL_FALSE, 0, g_textureCoord);
+ 		glVertexAttribPointer(g_aColorLoc, 4, GL_UNSIGNED_BYTE, GL_TRUE, 0, g_colorValues);
++#ifdef GLIDE_SHADER_BLEND
++		glVertexAttribPointer(g_aFogLoc, g_shaderBlend ? 4 : 1, GL_UNSIGNED_BYTE, GL_TRUE, 4, g_fogCoord);
++		setGlBlendFunc();
++#else
+ 		glVertexAttribPointer(g_aFogLoc, 1, GL_UNSIGNED_BYTE, GL_TRUE, 0, g_fogCoord);
++#endif
++#endif
+ 	}
+ 	else
+ 	{
+@@ -504,6 +1120,9 @@ static void useGameProgram(BOOL gameProgram)
+ 		glDisableVertexAttribArray(g_aTexCoordLoc);
+ 		glDisableVertexAttribArray(g_aColorLoc);
+ 		glDisableVertexAttribArray(g_aFogLoc);
++#ifdef GLIDE_BATCHING
++		glDisableVertexAttribArray(g_aTexRectLoc);
++#endif
+ 
+ 		glUseProgram(g_shaderProgramDisp);
+ 
+@@ -611,7 +1230,26 @@ static void createContext()
+ 		shaderError = true;
+ 		raise(SIGABRT);
+ 	}
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++# ifdef GLIDE_TEXTURE_SLOTS
++	__atomic_store_n(&renderTextureSlots, g_textureSlotLimit, __ATOMIC_RELAXED);
++# else
++	__atomic_store_n(&renderTextureSlots, 1, __ATOMIC_RELAXED);
++# endif
++	advanceGraphicsProgress();
++#ifdef E7_TRACE
++	e7_texture_phase = 10; /* reserve texture names before the first frame */
++#endif
++	reserveTextureNames();
++#ifdef E7_TRACE
++	e7_texture_phase = 0;
++#endif
++	advanceGraphicsProgress();
++#endif
+ }
++#ifdef GLIDE_TEXTURE_PAGES
++static void pagesDestroy(void);
++#endif
+ static void destroyContext()
+ {
+ 	uint32_t i;
+@@ -620,12 +1258,32 @@ static void destroyContext()
+ 
+ 	destroyFrameBuffer();
+ 
++#ifdef GLIDE_BATCHING
++	atlasDestroy(); /* clears the ids of the textures in it */
++#endif
++#ifdef GLIDE_TEXTURE_PAGES
++	pagesDestroy();
++#endif
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	if (textureNameCount)
++		glDeleteTextures(textureNameCount, textureNames);
++	textureNameCount = 0;
++#endif
+ 	for (i = 0; i < (TextureMem >> 2); ++i)
+ 	{
+ 		TextureInfo *ti = &g_textures[i];
+ 		if (ti->id != 0)
+ 			glDeleteTextures(1, &ti->id);
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++		ti->storageSize = 0; /* went with the context */
++#endif
+ 	}
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	__atomic_store_n(&renderTextureBytes, 0, __ATOMIC_RELAXED);
++#endif
++#ifdef GLIDE_TEXTURE_PAGES
++	__atomic_store_n(&renderPages, 0, __ATOMIC_RELAXED);
++#endif
+ 
+ 	glDeleteProgram(g_shaderProgram);
+ 	glDeleteShader(g_fShader);
+@@ -639,6 +1297,13 @@ static void destroyContext()
+ 	g_glCtx = NULL;
+ 
+ 	g_trianglesCount = 0;
++	g_batchLines = false;
++#ifdef GLIDE_TEXTURE_SLOTS
++	g_shaderProgram = 0;
++	g_selectedTexture = 0;
++	g_batchTextureMask = 0;
++	memset(g_extraBoundTextures, 0, sizeof g_extraBoundTextures);
++#endif
+ }
+ 
+ static void setTextureFiltering()
+@@ -650,50 +1315,775 @@ static void setTextureFiltering()
+ 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+ }
+ 
+-static void uploadTexture(TextureInfo *ti)
+-{
+-	BOOL newTexture = (ti->id == 0);
+-
+-	if (newTexture)
+-		glGenTextures(1, &ti->id);
+-
+-	if (newTexture || ti->fmt != GR_TEXFMT_P_8)
+-		glBindTexture(GL_TEXTURE_2D, ti->id);
+-
+-	if (newTexture)
+-		setTextureFiltering();
++#ifdef GLIDE_TEXTURE_PAGES
++/* Texture pages. A race frame uses about 190 textures, all but about 20 of them 64 texels or
++ * smaller, and with each in a GL texture of its own the 8 texture slots ran out about 120 times
++ * a frame: 120 extra draw calls and 800 texture binds, at a large fixed cost each on the E7.
++ * Textures up to 128 texels are also copied (as RGBA8, with their palette) into 512x512 GL
++ * textures, the pages, and a triangle whose texture coordinates stay inside its texture is
++ * drawn from the page: its coordinates are moved into the texture's cell when the vertices are
++ * written. Each cell has a border of one texel copied from the texture's edges, so linear
++ * filtering at the edges gives what CLAMP_TO_EDGE gives. The other triangles (about 5%: the
++ * game relies on CLAMP_TO_EDGE, some reach 170 texels past the edge) use the texture's own GL
++ * texture as before. The shaders don't change: a clamp per pixel was too much for the E7.
++ * A texture with another palette is another entry. Entries are made between frames, when a
++ * page can be sent whole (glTexImage2D, the way the separate textures are updated), and only
++ * for textures that weren't downloaded in the last PageSettle frames: videos and animations
++ * stay out. When the pages are full, they are all emptied and fill up again with what is used. */
++# define PageSize     512
++# define PageMaxTex   64     /* 128 (4.7.46-48) hung the E7 GPU inside a swap mid-race */
++# define PageMax      4      /* 4 MB: the E7 slowed to 2 fps with 12 MB of pages */
++# define PageEntryMax 4096
++# define PageHashSize 8192   /* a power of two, twice PageEntryMax */
++# define PageShelfMax 2048
++# define PageQueueMax 256    /* entries made per frame at most */
++# define PageSettle   30     /* frames since the last download */
+ 
+-	switch (ti->fmt)
++typedef struct
++{
++	const void *palette; /* NULL for the 16-bit formats */
++	uint32_t tex;        /* index in g_textures */
++	uint32_t gen;        /* the texture's gen when the cell was filled */
++	uint16_t x, y;       /* the cell (its border included) in its page */
++	uint8_t page;
++	float scale, offsetS, offsetT; /* see g_pgScale */
++	float slack;         /* pageInside: 128 / texture size, no division per triangle */
++} PageEntry;
++typedef struct
++{
++	uint16_t y, x;       /* x: the first free column */
++	uint8_t page, height;
++} PageShelf;
++typedef struct
++{
++	uint32_t tex, gen;
++	const void *palette;
++} PageQueued;
++
++static GLuint g_pages[PageMax];
++static uint32_t *g_pagePixels[PageMax];  /* the pages' pixels, sent whole when changed */
++static uint16_t g_pageShelfTop[PageMax]; /* rows used by shelves */
++static unsigned g_pageCount, g_pagesDirty; /* dirty: bit per page */
++/* the rows changed since the page was sent (a new cell: its rows only, 64 KB for a 32 texel
++ * shelf instead of the whole megabyte), and the pages GL has storage for */
++static uint16_t g_pageDirtyTop[PageMax], g_pageDirtyEnd[PageMax];
++static unsigned g_pagesStored;
++static PageEntry g_pageEntries[PageEntryMax];
++static unsigned g_pageEntryCount;
++static uint16_t g_pageHash[PageHashSize]; /* 1 + entry index, 0: empty */
++static PageShelf g_pageShelves[PageShelfMax];
++static unsigned g_pageShelfCount;
++static PageQueued g_pageQueue[PageQueueMax];
++static unsigned g_pageQueueCount;
++static uint32_t g_pageFrame = PageSettle; /* counts the swaps */
++
++/* the current texture's entry (NULL: none), and the GL texture of its own */
++static const PageEntry *g_pageCur;
++static GLuint g_ownTexture;
++/* the current texture, if its own GL texture still has an old palette (see grTexSource) */
++static TextureInfo *g_ownPending;
++static uint32_t g_ownPendingLod;
++static uint32_t *g_ownPendingPalette; /* the palette at grTexSource */
++static void ownTextureSet(TextureInfo *ti, uint32_t largeLod, BOOL newPalette);
++static inline void ownTextureNeeded(void)
++{
++	if (g_ownPending)
+ 	{
+-		case GR_TEXFMT_P_8:
+-			ti->palette = NULL;
+-			break;
+-		case GR_TEXFMT_RGB_565:
+-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, ti->size, ti->size, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, ti->data);
+-			break;
+-		case GR_TEXFMT_ARGB_1555:
+-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, ti->size, ti->size, 0, GL_RGBA, GL_UNSIGNED_SHORT_5_5_5_1, ti->data);
+-			break;
+-		case GR_TEXFMT_ARGB_4444:
+-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, ti->size, ti->size, 0, GL_RGBA, GL_UNSIGNED_SHORT_4_4_4_4, ti->data);
+-			break;
++		TextureInfo *ti = g_ownPending;
++		uint32_t *const palette = g_palette;
++		g_ownPending = NULL;
++		g_palette = g_ownPendingPalette;
++		ownTextureSet(ti, g_ownPendingLod, ti->palette != g_palette);
++		g_palette = palette;
+ 	}
+ }
+ 
+-static void recreateContext()
++static void pagesReset(void)
+ {
+-	uint32_t i;
+-
+-	destroyContext();
+-
+-	createContext();
+-
+-	// Restore textures
+-	for (i = 0; i < (TextureMem >> 2); ++i)
++	unsigned p;
++	g_pageEntryCount = 0;
++	g_pageShelfCount = 0;
++	g_pageCur = NULL;
++	memset(g_pageHash, 0, sizeof g_pageHash);
++	for (p = 0; p < g_pageCount; ++p)
++		g_pageShelfTop[p] = 0;
++}
++static void pagesDestroy(void)
++{
++	unsigned p;
++	if (g_pageCount)
++		glDeleteTextures(g_pageCount, g_pages);
++	for (p = 0; p < g_pageCount; ++p)
++		free(g_pagePixels[p]);
++	g_pageCount = 0;
++	g_pagesDirty = 0;
++	g_pagesStored = 0;
++	g_pageQueueCount = 0;
++	g_ownTexture = 0;
++	g_ownPending = NULL;
++	pagesReset();
++}
++static BOOL pageCreate(void)
++{
++	uint32_t *pixels;
++	if (!textureNameCount)
++		reserveTextureNames();
++	if (!textureNames[textureNameCount - 1])
++		return false;
++	pixels = (uint32_t *)calloc(PageSize * PageSize, 4);
++	if (!pixels)
++		return false;
++	g_pages[g_pageCount] = textureNames[--textureNameCount];
++	__atomic_store_n(&renderPages, g_pageCount + 1, __ATOMIC_RELAXED);
++	g_pagePixels[g_pageCount] = pixels;
++	g_pageShelfTop[g_pageCount] = 0;
++	g_pagesDirty |= 1u << g_pageCount;
++	g_pagesStored &= ~(1u << g_pageCount);
++	g_pageDirtyTop[g_pageCount] = 0;
++	g_pageDirtyEnd[g_pageCount] = PageSize;
++	++g_pageCount;
++	return true;
++}
++/* a cell of size x size texels */
++static BOOL pageAlloc(unsigned size, PageEntry *e)
++{
++	unsigned i, p;
++	PageShelf *sh;
++	for (i = 0; i < g_pageShelfCount; ++i)
++	{
++		sh = &g_pageShelves[i];
++		if (sh->height == size && sh->x + size <= PageSize)
++			goto found;
++	}
++	if (g_pageShelfCount == PageShelfMax)
++		return false;
++	for (p = 0;; ++p)
++	{
++		if (p == g_pageCount && (p == PageMax || !pageCreate()))
++			return false;
++		if (g_pageShelfTop[p] + size <= PageSize)
++			break;
++	}
++	sh = &g_pageShelves[g_pageShelfCount++];
++	sh->page = p;
++	sh->y = g_pageShelfTop[p];
++	sh->x = 0;
++	sh->height = size;
++	g_pageShelfTop[p] += size;
++found:
++	e->page = sh->page;
++	e->x = sh->x;
++	e->y = sh->y;
++	sh->x += size;
++	return true;
++}
++static void pageFill(const PageEntry *e, const TextureInfo *ti)
++{
++	const uint32_t n = ti->size, w = n + 2;
++	uint32_t *cell = g_pagePixels[e->page] + e->y * PageSize + e->x, *row;
++	uint32_t i, y;
++	if (ti->fmt == GR_TEXFMT_P_8)
++	{
++		const uint8_t *data = (const uint8_t *)ti->data;
++		const uint32_t *pal = (const uint32_t *)e->palette;
++		for (i = 0; i < n * n; ++i)
++		{
++			const uint32_t value = pal[data[i]];
++			g_tmpTexture[i] = ((value >> 16) & 0x000000FF) | ((value << 16) & 0x00FF0000) | (value & 0xFF00FF00);
++		}
++	}
++	else if (!textureToRgba(ti, g_tmpTexture))
++		memset(g_tmpTexture, 0, n * n * 4);
++	for (y = 0; y < n; ++y)
++	{
++		row = cell + (y + 1) * PageSize;
++		memcpy(row + 1, g_tmpTexture + y * n, n * 4);
++		row[0] = row[1];
++		row[n + 1] = row[n];
++	}
++	memcpy(cell, cell + PageSize, w * 4);
++	memcpy(cell + (n + 1) * PageSize, cell + n * PageSize, w * 4);
++	g_pagesDirty |= 1u << e->page;
++	if (e->y < g_pageDirtyTop[e->page])
++		g_pageDirtyTop[e->page] = e->y;
++	if (e->y + w > g_pageDirtyEnd[e->page])
++		g_pageDirtyEnd[e->page] = e->y + w;
++}
++static inline unsigned pageHash(uint32_t tex, const void *palette)
++{
++	return ((tex * 2654435761u) ^ ((uint32_t)(uintptr_t)palette * 40503u)) >> 3 & (PageHashSize - 1);
++}
++/* the entry of the texture with this palette, if it has a current one */
++static const PageEntry *pageFind(TextureInfo *ti, const void *palette)
++{
++	const uint32_t tex = ti - g_textures;
++	unsigned h, i;
++	const PageEntry *e;
++	if (ti->pageEntry && ti->pageEntry <= g_pageEntryCount)
++	{
++		e = &g_pageEntries[ti->pageEntry - 1];
++		if (e->tex == tex && e->palette == palette)
++			return e->gen == ti->gen ? e : NULL;
++	}
++	for (h = pageHash(tex, palette); (i = g_pageHash[h]) != 0; h = (h + 1) & (PageHashSize - 1))
++	{
++		e = &g_pageEntries[i - 1];
++		if (e->tex == tex && e->palette == palette)
++		{
++			ti->pageEntry = i;
++			return e->gen == ti->gen ? e : NULL;
++		}
++	}
++	return NULL;
++}
++/* grTexSource: the texture's entry, or NULL (then it is queued to get one) */
++static const PageEntry *pageLookup(TextureInfo *ti, const GrTexInfo *info)
++{
++	const void *palette = NULL;
++	const PageEntry *e;
++	if (ti->size > PageMaxTex || !ti->data || g_textureSlotLimit <= 1)
++		return NULL;
++	if (info->format == GR_TEXFMT_P_8)
++	{
++		if (!g_palette)
++			return NULL;
++		palette = g_palette;
++	}
++	e = pageFind(ti, palette);
++	if (!e && g_pageFrame - ti->downloadFrame >= PageSettle && ti->queuedFrame != g_pageFrame &&
++	    g_pageQueueCount < PageQueueMax)
++	{
++		PageQueued *q = &g_pageQueue[g_pageQueueCount++];
++		q->tex = ti - g_textures;
++		q->gen = ti->gen;
++		q->palette = palette;
++		ti->queuedFrame = g_pageFrame;
++	}
++	return e;
++}
++/* between frames: make the queued entries, send the changed pages */
++static void pagesEndFrame(void)
++{
++	unsigned i, p;
++	++g_pageFrame;
++	for (i = 0; i < g_pageQueueCount; ++i)
++	{
++		const PageQueued *q = &g_pageQueue[i];
++		TextureInfo *ti = &g_textures[q->tex];
++		PageEntry *e;
++		unsigned h, j;
++		if (ti->gen != q->gen || !ti->data || ti->size > PageMaxTex)
++			continue;
++		/* an entry with an older download of the texture is reused (a new cell if it grew) */
++		for (h = pageHash(q->tex, q->palette); (j = g_pageHash[h]) != 0; h = (h + 1) & (PageHashSize - 1))
++			if (g_pageEntries[j - 1].tex == q->tex && g_pageEntries[j - 1].palette == q->palette)
++				break;
++		if (j)
++		{
++			e = &g_pageEntries[j - 1];
++			if (e->gen == ti->gen)
++				continue;
++			if (e->scale < ti->size * (1.0f / (256.0f * PageSize)) && !pageAlloc(ti->size + 2, e))
++				continue;
++		}
++		else
++		{
++			if (g_pageEntryCount == PageEntryMax || !pageAlloc(ti->size + 2, &g_pageEntries[g_pageEntryCount]))
++			{
++				/* full: start over, what is used comes back */
++				pagesReset();
++#ifdef E7_FLUSH_STATS
++				g_pageResets++;
++#endif
++				break;
++			}
++			e = &g_pageEntries[g_pageEntryCount];
++			g_pageHash[h] = ++g_pageEntryCount;
++			e->tex = q->tex;
++			e->palette = q->palette;
++		}
++		e->gen = ti->gen;
++		/* s' = sow * scale + oow * offset: the texture's texel 0 is at the cell's (1, 1) */
++		e->scale = ti->size * (1.0f / (256.0f * PageSize));
++		e->slack = 128.0f / ti->size;
++		e->offsetS = (e->x + 1) * (1.0f / PageSize);
++		e->offsetT = (e->y + 1) * (1.0f / PageSize);
++		pageFill(e, ti);
++	}
++	g_pageQueueCount = 0;
++	ownTextureNeeded(); /* the current texture loses its page entry (g_pageCur) */
++	g_pageCur = NULL; /* grTexSource sets it again */
++	for (p = 0; g_pagesDirty; ++p)
++	{
++		if (!(g_pagesDirty & (1u << p)))
++			continue;
++		g_pagesDirty &= ~(1u << p);
++		advanceGraphicsProgress();
++		glBindTexture(GL_TEXTURE_2D, g_pages[p]);
++		g_boundTexture = g_pages[p];
++		if (!(g_pagesStored & (1u << p)))
++		{
++			setTextureFiltering();
++			GL_TIMED(renderUploadTicks, glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, PageSize, PageSize, 0, GL_RGBA, GL_UNSIGNED_BYTE, g_pagePixels[p]));
++			g_pagesStored |= 1u << p;
++		}
++		else if (g_pageDirtyEnd[p] > g_pageDirtyTop[p])
++		{
++			const unsigned top = g_pageDirtyTop[p];
++			GL_TIMED(renderUploadTicks, glTexSubImage2D(GL_TEXTURE_2D, 0, 0, top, PageSize, g_pageDirtyEnd[p] - top,
++			                                             GL_RGBA, GL_UNSIGNED_BYTE, g_pagePixels[p] + top * PageSize));
++		}
++		g_pageDirtyTop[p] = PageSize;
++		g_pageDirtyEnd[p] = 0;
++		advanceGraphicsProgress();
++		__atomic_store_n(&renderPageUploads, renderPageUploads + 1, __ATOMIC_RELAXED);
++#ifdef E7_FLUSH_STATS
++		g_pageUploads++;
++#endif
++	}
++}
++/* the triangle's texture coordinates stay inside the texture (half a texel of slack: the
++ * border is the edge texel) */
++static inline BOOL pageInside(const GrVertex *const *v, const PageEntry *e)
++{
++	const float slack = e->slack;
++	unsigned i;
++	for (i = 0; i < 3; ++i)
++	{
++		const float w = v[i]->oow, lo = -slack * w, hi = (256.0f + slack) * w;
++		if (!(w > 0.0f) || !(v[i]->tmuvtx[0].sow >= lo && v[i]->tmuvtx[0].sow <= hi &&
++		                     v[i]->tmuvtx[0].tow >= lo && v[i]->tmuvtx[0].tow <= hi))
++			return false;
++	}
++	return true;
++}
++#endif
++
++
++#ifdef GLIDE_BATCHING
++/* Texture atlas. The game switches textures about a thousand times per frame, mostly between
++ * a hundred or so small ones, and each switch ended the triangle batch: a thousand draw calls
++ * per frame, which a mobile GPU driver can't take. The textures live in one big texture
++ * instead (converted to RGBA8, as the 8-bit paletted ones already were), each in a power-of-two
++ * square slot; a texture switch only changes the coordinates written into the vertices. The
++ * fragment shader clamps to the slot, inset by half a texel, which is exactly CLAMP_TO_EDGE of
++ * a texture of its own, so nothing bleeds in from the neighbours.
++ * Slots come from per-size free lists, split on demand, never merged: when the atlas is full
++ * it is rebuilt from the live textures, and a texture that still doesn't fit falls back to a
++ * GL texture of its own (correct, just not batched). */
++# define AtlasW      2048
++# define AtlasH      1024
++# define AtlasLevels 11     /* slot sizes 1 .. 1024 */
++# define AtlasMaxUsers 65535
++
++typedef struct
++{
++	TextureInfo *ti;
++	uint16_t x, y;
++	uint8_t level;
++} AtlasUser;
++
++static GLuint g_atlas;
++static AtlasUser g_atlasUsers[AtlasMaxUsers];
++static uint32_t g_atlasUserCount;
++static uint32_t *g_atlasFree[AtlasLevels], g_atlasFreeCount[AtlasLevels], g_atlasFreeCap[AtlasLevels];
++static uint32_t g_atlasBuf[256 * 256];
++
++/* coordinate transform (s' = s * scale + q * offset) and clamp rectangle of the current texture */
++static float g_texScale[2] = {1.0f, 1.0f}, g_texOffset[2], g_texRect[4] = {0.0f, 0.0f, 1.0f, 1.0f};
++#ifdef GLIDE_BATCHING
++static uint16_t g_texRect16[4] = {0, 0, 65535, 65535};   /* g_texRect as the vertex attribute */
++#endif
++static const TextureInfo *g_texCurrent; /* set by grTexSource */
++static void atlasSetCurrent(const TextureInfo *ti);
++
++static void atlasPushFree(uint32_t level, uint32_t x, uint32_t y)
++{
++	if (g_atlasFreeCount[level] == g_atlasFreeCap[level])
++	{
++		g_atlasFreeCap[level] = g_atlasFreeCap[level] ? g_atlasFreeCap[level] * 2 : 64;
++		g_atlasFree[level] = (uint32_t *)realloc(g_atlasFree[level], g_atlasFreeCap[level] * sizeof(uint32_t));
++	}
++	g_atlasFree[level][g_atlasFreeCount[level]++] = (y << 16) | x;
++}
++static void atlasResetFree()
++{
++	uint32_t l, x;
++	for (l = 0; l < AtlasLevels; ++l)
++		g_atlasFreeCount[l] = 0;
++	for (x = 0; x < AtlasW; x += (1 << (AtlasLevels - 1)))
++		atlasPushFree(AtlasLevels - 1, x, 0);
++}
++static BOOL atlasAllocSlot(uint32_t level, uint16_t *x, uint16_t *y)
++{
++	uint32_t l = level, xy;
++	while (l < AtlasLevels && g_atlasFreeCount[l] == 0)
++		++l;
++	if (l == AtlasLevels)
++		return false;
++	xy = g_atlasFree[l][--g_atlasFreeCount[l]];
++	*x = xy & 0xFFFF;
++	*y = xy >> 16;
++	/* split down to the wanted size, keeping the top-left quarter each time */
++	while (l > level)
++	{
++		const uint32_t h = 1 << --l;
++		atlasPushFree(l, *x + h, *y);
++		atlasPushFree(l, *x, *y + h);
++		atlasPushFree(l, *x + h, *y + h);
++	}
++	return true;
++}
++static inline uint32_t atlasLevel(uint32_t size)
++{
++	uint32_t l = 0;
++	while ((1u << l) < size)
++		++l;
++	return l;
++}
++static inline uint32_t textureBytes(const TextureInfo *ti)
++{
++	return ti->size * ti->size * (ti->fmt == GR_TEXFMT_P_8 ? 1 : 2);
++}
++
++static void atlasBind()
++{
++	if (g_boundTexture != g_atlas)
++	{
++		glBindTexture(GL_TEXTURE_2D, g_atlas);
++		g_boundTexture = g_atlas;
++	}
++}
++static void atlasWrite(const AtlasUser *u, const uint32_t *rgba)
++{
++	atlasBind();
++	glTexSubImage2D(GL_TEXTURE_2D, 0, u->x, u->y, u->ti->size, u->ti->size, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
++}
++static void atlasWriteData(const AtlasUser *u)
++{
++	if (u->ti->fmt == GR_TEXFMT_P_8)
++		u->ti->palette = NULL; /* converted with its palette in grTexSource */
++	else if (textureToRgba(u->ti, g_atlasBuf))
++		atlasWrite(u, g_atlasBuf);
++}
++static void atlasRemove(TextureInfo *ti)
++{
++	const uint32_t idx = ti->atlas - 1;
++	AtlasUser *u = &g_atlasUsers[idx];
++	atlasPushFree(u->level, u->x, u->y);
++	ti->atlas = 0;
++	ti->id = 0;
++	if (idx != --g_atlasUserCount)
++	{
++		*u = g_atlasUsers[g_atlasUserCount];
++		u->ti->atlas = idx + 1;
++	}
++}
++static BOOL atlasCreate()
++{
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	return false;
++#else
++	if (g_atlas)
++		return true;
++	{
++		int n = 16;
++		while (glGetError() != GL_NO_ERROR && --n); /* not ours */
++	}
++	glGenTextures(1, &g_atlas);
++	glBindTexture(GL_TEXTURE_2D, g_atlas);
++	g_boundTexture = g_atlas;
++	setTextureFiltering();
++	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, AtlasW, AtlasH, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
++	if (glGetError() != GL_NO_ERROR)
++	{
++		glDeleteTextures(1, &g_atlas);
++		g_atlas = 0;
++		return false;
++	}
++	atlasResetFree();
++	g_atlasUserCount = 0;
++	return true;
++#endif
++}
++static void uploadOwnTexture(TextureInfo *ti);
++/* full: start over and place the live textures again, biggest first */
++static void atlasRebuild()
++{
++	uint32_t level, i;
++	AtlasUser *old = (AtlasUser *)malloc(g_atlasUserCount * sizeof(AtlasUser));
++	const uint32_t n = g_atlasUserCount;
++	memcpy(old, g_atlasUsers, n * sizeof(AtlasUser));
++	WHY(FW_OTHER), drawTriangles();
++	atlasResetFree();
++	g_atlasUserCount = 0;
++	for (level = AtlasLevels; level-- > 0;)
++	{
++		for (i = 0; i < n; ++i)
++		{
++			AtlasUser *u = &g_atlasUsers[g_atlasUserCount];
++			TextureInfo *ti = old[i].ti;
++			if (old[i].level != level)
++				continue;
++			if (atlasAllocSlot(level, &u->x, &u->y))
++			{
++				u->ti = ti;
++				u->level = level;
++				ti->atlas = ++g_atlasUserCount;
++				atlasWriteData(u);
++			}
++			else
++			{
++				ti->atlas = 0;
++				ti->id = 0;
++				uploadOwnTexture(ti);
++			}
++		}
++	}
++	free(old);
++}
++/* place a texture that was just downloaded; false: it needs a texture of its own */
++static BOOL atlasUpload(TextureInfo *ti)
++{
++	const uint32_t level = atlasLevel(ti->size);
++	const uint32_t start = (uint8_t *)ti->data - g_textureMem, end = start + textureBytes(ti);
++	AtlasUser *u;
++	uint32_t i;
++	if (!atlasCreate())
++		return false;
++	/* the game reuses its texture memory: textures the new one overwrites are gone */
++	for (i = 0; i < g_atlasUserCount;)
++	{
++		TextureInfo *o = g_atlasUsers[i].ti;
++		const uint32_t os = (uint8_t *)o->data - g_textureMem, oe = os + textureBytes(o);
++		if (o != ti && os < end && start < oe)
++			atlasRemove(o);   /* moves the last user to i */
++		else
++			++i;
++	}
++	if (ti->atlas && g_atlasUsers[ti->atlas - 1].level != level)
++		atlasRemove(ti);
++	if (!ti->atlas)
++	{
++		uint16_t x, y;
++		if (g_atlasUserCount == AtlasMaxUsers)
++			return false;
++		if (!atlasAllocSlot(level, &x, &y))
++		{
++			atlasRebuild();
++			if (g_atlasUserCount == AtlasMaxUsers || !atlasAllocSlot(level, &x, &y))
++				return false;
++		}
++		if (ti->id != 0)
++			glDeleteTextures(1, &ti->id); /* had a texture of its own */
++		u = &g_atlasUsers[g_atlasUserCount];
++		u->ti = ti;
++		u->x = x;
++		u->y = y;
++		u->level = level;
++		ti->atlas = ++g_atlasUserCount;
++	}
++	ti->id = g_atlas;
++	atlasWriteData(&g_atlasUsers[ti->atlas - 1]);
++	return true;
++}
++static void atlasDestroy()
++{
++	uint32_t i;
++	for (i = 0; i < g_atlasUserCount; ++i)
++	{
++		g_atlasUsers[i].ti->atlas = 0;
++		g_atlasUsers[i].ti->id = 0;
++	}
++	g_atlasUserCount = 0;
++	if (g_atlas)
++		glDeleteTextures(1, &g_atlas);
++	g_atlas = 0;
++}
++static void atlasSetCurrent(const TextureInfo *ti)
++{
++	/* grTexSource calls this ~1000 times a frame, mostly for the texture already current */
++	static const TextureInfo *lastTi;
++	static uint32_t lastAtlas, lastSize;
++	static uint16_t lastX, lastY;
++	if (ti->atlas)
++	{
++		const AtlasUser *u = &g_atlasUsers[ti->atlas - 1];
++		if (ti == lastTi && ti->atlas == lastAtlas && ti->size == lastSize && u->x == lastX && u->y == lastY)
++			return;
++		lastTi = ti;
++		lastAtlas = ti->atlas;
++		lastSize = ti->size;
++		lastX = u->x;
++		lastY = u->y;
++		g_texScale[0] = (float)ti->size / AtlasW;
++		g_texScale[1] = (float)ti->size / AtlasH;
++		g_texOffset[0] = (float)u->x / AtlasW;
++		g_texOffset[1] = (float)u->y / AtlasH;
++		g_texRect[0] = (u->x + 0.5f) / AtlasW;
++		g_texRect[1] = (u->y + 0.5f) / AtlasH;
++		g_texRect[2] = (u->x + ti->size - 0.5f) / AtlasW;
++		g_texRect[3] = (u->y + ti->size - 0.5f) / AtlasH;
++		g_texRect16[0] = (uint16_t)(g_texRect[0] * 65535.0f + 0.5f);
++		g_texRect16[1] = (uint16_t)(g_texRect[1] * 65535.0f + 0.5f);
++		g_texRect16[2] = (uint16_t)(g_texRect[2] * 65535.0f + 0.5f);
++		g_texRect16[3] = (uint16_t)(g_texRect[3] * 65535.0f + 0.5f);
++	}
++	else
++	{
++		lastTi = NULL;
++		g_texScale[0] = g_texScale[1] = 1.0f;
++		g_texOffset[0] = g_texOffset[1] = 0.0f;
++		g_texRect[0] = g_texRect[1] = 0.0f;
++		g_texRect[2] = g_texRect[3] = 1.0f;
++		g_texRect16[0] = g_texRect16[1] = 0;
++		g_texRect16[2] = g_texRect16[3] = 65535;
++	}
++}
++#endif
++
++static void uploadTexture(TextureInfo *ti)
++{
++#ifdef GLIDE_BATCHING
++	if (!atlasUpload(ti))
++	{
++		if (ti->atlas)
++			atlasRemove(ti);
++		uploadOwnTexture(ti);
++	}
++	/* a rebuild may have moved the current texture */
++	if (g_texCurrent)
++		atlasSetCurrent(g_texCurrent);
++}
++static void uploadOwnTexture(TextureInfo *ti)
++{
++#endif
++	BOOL newTexture = (ti->id == 0);
++
++
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	advanceGraphicsProgress();
++#endif
++#ifdef E7_TRACE
++	e7_texture_phase = 4; /* generate the texture name */
++#endif
++	if (newTexture)
++	{
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++		if (!textureNameCount)
++			reserveTextureNames();
++		ti->id = textureNames[--textureNameCount];
++		ti->storageSize = 0;
++		if (!ti->id)
++		{
++			advanceGraphicsProgress();
++			return;
++		}
++#else
++		glGenTextures(1, &ti->id);
++#endif
++	}
++
++#ifdef E7_TRACE
++	e7_texture_phase = 9; /* bind the texture */
++#endif
++	if (newTexture || ti->fmt != GR_TEXFMT_P_8)
++	{
++		glBindTexture(GL_TEXTURE_2D, ti->id);
++		g_boundTexture = ti->id;
++	}
++
++#ifdef E7_TRACE
++	e7_texture_phase = 5; /* set texture parameters */
++#endif
++	if (newTexture)
++		setTextureFiltering();
++
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	if (ti->fmt == GR_TEXFMT_P_8)
++	{
++		ti->palette = NULL;
++		advanceGraphicsProgress();
++		return;
++	}
++#ifdef E7_TRACE
++	e7_texture_phase = 6; /* convert the upload buffer to RGBA */
++#endif
++	/* grTexDownloadMipMap left the 16-bit formats in GL's bit order: upload them as they are */
++	GLenum glFormat = GL_RGBA, glType;
++	switch (ti->fmt)
++	{
++		case GR_TEXFMT_RGB_565: glFormat = GL_RGB; glType = GL_UNSIGNED_SHORT_5_6_5; break;
++		case GR_TEXFMT_ARGB_1555: glType = GL_UNSIGNED_SHORT_5_5_5_1; break;
++		case GR_TEXFMT_ARGB_4444: glType = GL_UNSIGNED_SHORT_4_4_4_4; break;
++		default: advanceGraphicsProgress(); return;
++	}
++#ifdef E7_TRACE
++	e7_texture_phase = 7; /* allocate texture storage */
++#endif
++	PROFILE_BEGIN(E7ProfileTextureUpload);
++	/* Keep the existing GLES storage when a streamed texture is refreshed at the same size. */
++	if (ti->storageSize != ti->size || ti->storageType != glType)
++	{
++		GL_TIMED(renderUploadTicks, glTexImage2D(GL_TEXTURE_2D, 0, glFormat, ti->size, ti->size, 0, glFormat, glType, NULL));
++		countTextureStorage(ti->storageSize, ti->size);
++		ti->storageSize = ti->size;
++		ti->storageType = glType;
++	}
++#ifdef E7_TRACE
++	e7_texture_phase = 8; /* copy pixels to the allocated texture */
++#endif
++	GL_TIMED(renderUploadTicks, glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ti->size, ti->size, glFormat, glType, ti->data));
++	PROFILE_END(E7ProfileTextureUpload);
++	countRenderCall(&renderUploads);
++	advanceGraphicsProgress();
++#else
++	switch (ti->fmt)
++	{
++		case GR_TEXFMT_P_8:
++			ti->palette = NULL;
++			break;
++		case GR_TEXFMT_RGB_565:
++			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, ti->size, ti->size, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, ti->data);
++			break;
++		case GR_TEXFMT_ARGB_1555:
++			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, ti->size, ti->size, 0, GL_RGBA, GL_UNSIGNED_SHORT_5_5_5_1, ti->data);
++			break;
++		case GR_TEXFMT_ARGB_4444:
++			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, ti->size, ti->size, 0, GL_RGBA, GL_UNSIGNED_SHORT_4_4_4_4, ti->data);
++			break;
++	}
++#endif
++}
++
++static void recreateContext()
++{
++	uint32_t i;
++
++#ifdef GLIDE_BATCHING
++	/* destroyContext forgets which textures were in the atlas */
++	static uint8_t hadTexture[TextureMem >> 2];
++	for (i = 0; i < (TextureMem >> 2); ++i)
++		hadTexture[i] = (g_textures[i].id != 0);
++#endif
++
++	destroyContext();
++
++	createContext();
++	g_boundTexture = TEXTURE_UNKNOWN;
++	g_clipWindow[0] = -1;
++
++	// Restore textures
++	for (i = 0; i < (TextureMem >> 2); ++i)
+ 	{
+ 		TextureInfo *ti = &g_textures[i];
++#ifdef GLIDE_BATCHING
++		if (!hadTexture[i])
++			continue;
++#else
+ 		if (ti->id == 0)
+ 			continue;
++#endif
+ 
+ 		ti->id = 0;
+ 		uploadTexture(ti);
+@@ -702,7 +2092,13 @@ static void recreateContext()
+ 	// Restore config
+ 	{
+ 		glDepthMask(g_depthMask);
++#ifdef GLIDE_SHADER_BLEND
++		setGlBlendFunc();
++#elif defined(GLIDE_BATCHING)
++		glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
++#else
+ 		glBlendFunc(GL_SRC_ALPHA, g_blendFuncDFactor);
++#endif
+ 
+ 		glUseProgram(g_shaderProgram);
+ 		glUniform1f(g_uTextureEnabledLoc, g_textureEnabled);
+@@ -716,39 +2112,170 @@ static void recreateContext()
+ 	}
+ }
+ 
++static inline void submitDraw(GLenum mode, GLsizei count)
++{
++	PROFILE_BEGIN(E7ProfileDraw);
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	countRenderCall(&renderDraws);
++	advanceGraphicsProgress();
++#endif
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	GL_TIMED(*g_drawTimer, glDrawArrays(mode, 0, count));
++	advanceGraphicsProgress();
++#else
++	glDrawArrays(mode, 0, count);
++#endif
++	PROFILE_END(E7ProfileDraw);
++}
++
++#ifdef GLIDE_TEXTURE_SLOTS
++static inline GLuint boundTextureAt(unsigned slot)
++{
++	return slot ? g_extraBoundTextures[slot - 1] : g_boundTexture;
++}
++
++static void bindBatchTextures()
++{
++	unsigned slot, mask = g_batchTextureMask;
++	BOOL switchedUnit = false;
++	for (slot = 0; mask; ++slot, mask >>= 1)
++	{
++		if (!(mask & 1) || boundTextureAt(slot) == g_batchTextures[slot])
++			continue;
++		{
++			PROFILE_BEGIN(E7ProfileTextureBind);
++			advanceGraphicsProgress();
++			if (slot)
++				glActiveTexture(GL_TEXTURE0 + slot);
++			glBindTexture(GL_TEXTURE_2D, g_batchTextures[slot]);
++			advanceGraphicsProgress();
++			PROFILE_END(E7ProfileTextureBind);
++		}
++		if (slot)
++		{
++			g_extraBoundTextures[slot - 1] = g_batchTextures[slot];
++			switchedUnit = true;
++		}
++		else
++			g_boundTexture = g_batchTextures[slot];
++	}
++	if (switchedUnit)
++	{
++		advanceGraphicsProgress();
++		glActiveTexture(GL_TEXTURE0);
++		advanceGraphicsProgress();
++	}
++	g_batchTextureMask = 0;
++}
++#endif
++
+ static inline void drawTriangles()
+ {
+ 	if (g_trianglesCount == 0)
+ 		return;
++#ifdef E7_FLUSH_STATS
++	g_flushCount[g_flushWhy]++;
++	g_flushWhy = FW_OTHER;
++#endif
+ 
+-	glDrawArrays(GL_TRIANGLES, 0, g_trianglesCount * 3);
++#ifdef GLIDE_TEXTURE_SLOTS
++	if (g_textureSlotLimit > 1)
++		bindBatchTextures();
++#endif
++	if (g_batchLines)
++		submitDraw(GL_LINES, g_trianglesCount * 2);
++	else
++		submitDraw(GL_TRIANGLES, g_trianglesCount * 3);
+ 	g_trianglesCount = 0;
+ }
+ 
++#ifdef GLIDE_TEXTURE_SLOTS
++static inline float batchTextureSlot()
++{
++	unsigned slot, freeSlot, boundSlot;
++	if (g_textureSlotLimit <= 1 || !g_textureEnabled)
++		return 0.0f;
++	freeSlot = boundSlot = g_textureSlotLimit;
++	for (slot = 0; slot < g_textureSlotLimit; ++slot)
++	{
++		if (g_batchTextureMask & (1u << slot))
++		{
++			if (g_batchTextures[slot] == g_selectedTexture)
++				return (float)slot;
++		}
++		else
++		{
++			if (freeSlot == g_textureSlotLimit)
++				freeSlot = slot;
++			if (boundTextureAt(slot) == g_selectedTexture)
++				boundSlot = slot;
++		}
++	}
++	slot = boundSlot < g_textureSlotLimit ? boundSlot : freeSlot;
++	if (slot == g_textureSlotLimit)
++	{
++		WHY(FW_SLOTS), drawTriangles();
++		slot = 0;
++		/* The flush just bound the previous batch's textures. */
++		while (slot < g_textureSlotLimit && boundTextureAt(slot) != g_selectedTexture)
++			++slot;
++		if (slot == g_textureSlotLimit)
++			slot = 0;
++	}
++	g_batchTextures[slot] = g_selectedTexture;
++	g_batchTextureMask |= 1u << slot;
++	return (float)slot;
++}
++#endif
++
+ /**/
+ 
+ REALIGN STDCALL void grAlphaBlendFunction(GrAlphaBlendFnc_t rgb_sf, GrAlphaBlendFnc_t rgb_df, GrAlphaBlendFnc_t alpha_sf, GrAlphaBlendFnc_t alpha_df)
+ {
+-	drawTriangles();
++	GLenum dfactor = g_blendFuncDFactor;
+ 	switch (rgb_df)
+ 	{
+ 		case GR_BLEND_ONE:
+-			g_blendFuncDFactor = GL_ONE;
++			dfactor = GL_ONE;
+ 			break;
+ 		case GR_BLEND_ONE_MINUS_SRC_ALPHA:
+-			g_blendFuncDFactor = GL_ONE_MINUS_SRC_ALPHA;
++			dfactor = GL_ONE_MINUS_SRC_ALPHA;
+ 			break;
+ 	}
++	if (g_blendFuncSet && dfactor == g_blendFuncDFactor)
++		return;
++#ifdef GLIDE_SHADER_BLEND
++	if (!g_shaderBlend)
++	{
++		/* the shader outputs (rgb, a) and GL blends */
++		WHY(FW_BLEND), drawTriangles();
++		g_blendFuncSet = true;
++		g_blendFuncDFactor = dfactor;
++		glBlendFunc(GL_SRC_ALPHA, g_blendFuncDFactor);
++		return;
++	}
++#endif
++#ifdef GLIDE_FOG_BLEND
++	g_blendFuncSet = true;
++	g_blendFuncDFactor = dfactor;
++	g_blendMode[0] = 255;
++	g_blendMode[1] = (dfactor == GL_ONE_MINUS_SRC_ALPHA) ? 255 : 0;
++	g_blendMode[2] = (dfactor == GL_ONE || dfactor == GL_ONE_MINUS_SRC_ALPHA) ? 0 : 255;
++#else
++	WHY(FW_BLEND), drawTriangles();
++	g_blendFuncSet = true;
++	g_blendFuncDFactor = dfactor;
+ 	glBlendFunc(GL_SRC_ALPHA, g_blendFuncDFactor);
++#endif
+ // 	fprintf(stderr, "grAlphaBlendFunction: %d %d %d %d\n", rgb_sf, rgb_df, alpha_sf, alpha_df);
+ }
+ REALIGN STDCALL void grAlphaCombine(GrCombineFunction_t function, GrCombineFactor_t factor, GrCombineLocal_t local, GrCombineOther_t other, BOOL invert)
+ {
+-	drawTriangles();
+-	if (other == GR_COMBINE_OTHER_TEXTURE)
+-		g_textureEnabled = 1.0f;
+-	else
+-		g_textureEnabled = 0.0f;
++	const BOOL textureEnabled = (other == GR_COMBINE_OTHER_TEXTURE);
++	if (textureEnabled == g_textureEnabled)
++		return;
++	WHY(FW_TEXEN), drawTriangles();
++	g_textureEnabled = textureEnabled;
+ 	glUniform1f(g_uTextureEnabledLoc, g_textureEnabled);
+ // 	fprintf(stderr, "grAlphaCombine: %d\n", (other == GR_COMBINE_OTHER_TEXTURE));
+ }
+@@ -763,24 +2290,38 @@ REALIGN STDCALL void grAlphaTestReferenceValue(GrAlpha_t value)
+ REALIGN STDCALL void grClipWindow(uint32_t minX, uint32_t minY, uint32_t maxX, uint32_t maxY)
+ {
+ 	float ratio = g_framebufferHeight / 480.0f;
++	float ratioX = g_framebufferWidth / 640.0f;
+ 
+-	int32_t scaledMinX = minX * ratio;
++	int32_t scaledMinX = minX * ratioX;
+ 	int32_t scaledMinY = minY * ratio;
+-	int32_t scaledMaxX = maxX * ratio + 0.5f;
++	int32_t scaledMaxX = maxX * ratioX + 0.5f;
+ 	int32_t scaledMaxY = maxY * ratio + 0.5f;
+ 
+ // 	fprintf(stderr, "grClipWindow: %d %d %d %d [%d]\n", minX, minY, maxX, maxY, g_trianglesCount);
+ 
+-	drawTriangles();
++	if (g_clipWindow[0] == (int32_t)minX && g_clipWindow[1] == (int32_t)minY && g_clipWindow[2] == (int32_t)maxX &&
++		g_clipWindow[3] == (int32_t)maxY && g_clipWindow[4] == g_framebufferHeight)
++		return;
++	g_clipWindow[0] = minX;
++	g_clipWindow[1] = minY;
++	g_clipWindow[2] = maxX;
++	g_clipWindow[3] = maxY;
++	g_clipWindow[4] = g_framebufferHeight;
++
++	WHY(FW_CLIP), drawTriangles();
+ 
+-	glViewport(scaledMinX, g_framebufferHeight - scaledMaxY, scaledMaxX - scaledMinX, scaledMaxY - scaledMinY);
+-	glScissor (scaledMinX, g_framebufferHeight - scaledMaxY, scaledMaxX - scaledMinX, scaledMaxY - scaledMinY);
++	g_gameView[0] = scaledMinX;
++	g_gameView[1] = g_framebufferHeight - scaledMaxY;
++	g_gameView[2] = scaledMaxX - scaledMinX;
++	g_gameView[3] = scaledMaxY - scaledMinY;
++	glViewport(g_gameView[0], g_gameView[1], g_gameView[2], g_gameView[3]);
++	glScissor (g_gameView[0], g_gameView[1], g_gameView[2], g_gameView[3]);
+ 
+ 	glLineWidth(2.0f * ratio);
+ 
+ 	matrixLoadIdentity();
+ 	matrixOrtho(scaledMinX, scaledMaxX, scaledMaxY, scaledMinY, Near, Far);
+-	matrixScale2(ratio, ratio);
++	matrixScale2(ratioX, ratio);
+ 	glUniformMatrix4fv(g_uMatrixLoc, 1, GL_FALSE, g_matrix);
+ }
+ REALIGN STDCALL void grBufferClear(GrColor_t color, GrAlpha_t alpha, uint16_t depth)
+@@ -790,7 +2331,7 @@ REALIGN STDCALL void grBufferClear(GrColor_t color, GrAlpha_t alpha, uint16_t de
+ 
+ // 	fprintf(stderr, "grBufferClear: %X %X %X [%d]\n", color, alpha, depth, g_trianglesCount);
+ 
+-	drawTriangles();
++	WHY(FW_CLEAR), drawTriangles();
+ 
+ 	glClearColor(r, g, b, a);
+ #ifdef GLES2
+@@ -811,26 +2352,73 @@ REALIGN STDCALL void grChromakeyValue(GrColor_t value)
+ // 	fprintf(stderr, "grChromakeyValue: %X\n", value);
+ // 	chromaKeyValue = value;//(value & 0x0000FF00) | ((value & 0x00FF0000) >> 16) | ((value & 0x000000FF) << 16);
+ }
++/* widescreen (e7/opt/optimize.py "wide"): called whenever the game sets up a 3D projection */
++extern BOOL wideScreen;
++void e7_wide_wrap(int8_t *focal_x)
++{
++	float aspect;
++	g_framesSinceProjection = 0;
++	if (!wideScreen || winHeight <= 0)
++		return;
++	aspect = (float)winWidth / (float)winHeight;
++	if (aspect > 4.0f / 3.0f)
++		*(float *)focal_x *= (4.0f / 3.0f) / aspect;
++}
+ REALIGN STDCALL void grBufferSwap(int swap_interval)
+ {
+ // 	fprintf(stderr, "grBufferSwap: [%d]\n", g_trianglesCount);
+ 
+-	drawTriangles();
++	WHY(FW_SWAP), drawTriangles();
++#ifdef E7_FLUSH_STATS
++	g_texFrameNo++;
++	if (++g_flushFrames == 60)
++	{
++		unsigned i;
++		fprintf(stderr, "flushes/frame:");
++		for (i = 0; i < FW_N; ++i)
++			if (g_flushCount[i])
++				fprintf(stderr, " %s=%.1f", g_flushNames[i], g_flushCount[i] / 60.0);
++		fprintf(stderr, "   small P8 %.1f, uploads small %.1f big %.1f, small palette %.1f", g_smallP8 / 60.0, g_smallUploads / 60.0, g_bigUploads / 60.0, g_smallPalette / 60.0);
++		g_smallP8 = g_smallUploads = g_bigUploads = g_smallPalette = 0;
++		fprintf(stderr, "   pages %u entries %u, page uploads %.1f resets %u", g_pageCount, g_pageEntryCount, g_pageUploads / 60.0, g_pageResets);
++		g_pageUploads = 0;
++		fprintf(stderr, "   textures/frame %.1f sizes", g_texDistinct / 60.0);
++		for (i = 0; i < 9; ++i)
++			if (g_texSizes[i])
++				fprintf(stderr, " %u:%.1f", 1u << i, g_texSizes[i] / 60.0);
++		fprintf(stderr, "\n");
++		g_texDistinct = 0;
++		memset(g_texSizes, 0, sizeof g_texSizes);
++		memset(g_flushCount, 0, sizeof g_flushCount);
++		g_flushFrames = 0;
++	}
++#endif
++#ifdef GLIDE_TEXTURE_PAGES
++	if (g_pagesOn)
++		pagesEndFrame();
++#endif
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	{
++		/* every 16th frame: how long the GPU still needs for the frame's drawing. Long: the GPU
++		 * is the limit; near zero: the CPU side (game, setup, the driver's draw calls) is */
++		static unsigned probeFrame;
++		if ((++probeFrame & 15) == 0)
++		{
++			GL_TIMED(renderFinishTicks, glFinish());
++			__atomic_store_n(&renderFinishCount, renderFinishCount + 1, __ATOMIC_RELAXED);
++		}
++	}
++#endif
+ 
+ 	useGameProgram(false);
+ 
+-	GLint viewportSize[4] = {};
+-	glGetIntegerv(GL_VIEWPORT, viewportSize);
+-
+-	GLint scissorBox[4] = {};
+-	glGetIntegerv(GL_SCISSOR_BOX, scissorBox);
+ 
+ 	int32_t xOffset = 0, yOffset = 0;
+ 	int32_t visibleWidth = 0, visibleHeight = 0;
+ 	float widthRatio  = winWidth  / 640.0f;
+ 	float heightRatio = winHeight / 480.0f;
+ 
+-	if (keepAspectRatio)
++	if (keepAspectRatio && !g_wideNow)
+ 	{
+ 		if (widthRatio > heightRatio)
+ 			widthRatio = heightRatio;
+@@ -852,10 +2440,57 @@ REALIGN STDCALL void grBufferSwap(int swap_interval)
+ 	glScissor (xOffset, winHeight - scaledMaxY - yOffset, scaledMaxX, scaledMaxY);
+ 
+ 	glBindTexture(GL_TEXTURE_2D, g_framebufferTexture);
+-	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	g_drawTimer = &renderBlitTicks; /* includes the wait for the frame's own drawing */
++#endif
++	submitDraw(GL_TRIANGLE_STRIP, 4);
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	g_drawTimer = &renderDrawTicks;
++#endif
+ 	glBindTexture(GL_TEXTURE_2D, 0);
++	g_boundTexture = TEXTURE_UNKNOWN;
+ 
++	/* On the E7 the swap also draws the Qt overlay and can block in the display driver. */
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	advanceGraphicsProgress();
++#endif
+ 	SDL_GL_SwapWindow(sdlWin);
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	advanceGraphicsProgress();
++#endif
++
++#if defined(GLIDE_NO_TEXTURE_ATLAS) && !defined(GLIDE_BATCHING)
++	/* The Qt overlay uses standard alpha blending. Resume the last Glide mode. */
++# ifdef GLIDE_SHADER_BLEND
++	setGlBlendFunc();
++# else
++	if (g_blendFuncSet)
++		glBlendFunc(GL_SRC_ALPHA, g_blendFuncDFactor);
++	else
++		glBlendFunc(GL_ONE, GL_ZERO);
++# endif
++#endif
++
++	{
++		const BOOL render3D = g_framesSinceProjection < 2;
++		if (render3D)
++			++g_framesSinceProjection;
++		const BOOL wide = wideScreen && render3D;
++		if (wide != g_wideNow)
++		{
++			g_wideNow = wide;
++			windowResized = true;   /* a framebuffer of the new shape */
++		}
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++		const int fastHeight = render3D && !fixedFramebufferSize ?
++		                       __atomic_load_n(&fastRenderHeight, __ATOMIC_RELAXED) : 0;
++		if (fastHeight != g_fastHeight)
++		{
++			g_fastHeight = fastHeight;
++			windowResized = true;
++		}
++#endif
++	}
+ 
+ 	if (needRecreateGl)
+ 	{
+@@ -868,14 +2503,16 @@ REALIGN STDCALL void grBufferSwap(int swap_interval)
+ 	{
+ 		createFrameBuffer();
+ 		useGameProgram(true);
++		g_clipWindow[0] = -1;
+ 		grClipWindow(0, 0, 640, 480);
+ 		windowResized = false;
+ 	}
+ 	else
+ 	{
+ 		useGameProgram(true);
+-		glViewport(viewportSize[0], viewportSize[1], viewportSize[2], viewportSize[3]);
+-		glScissor(scissorBox[0], scissorBox[1], scissorBox[2], scissorBox[3]);
++		/* glGetIntegerv waits for the GPU on some drivers: grClipWindow's rectangle instead */
++		glViewport(g_gameView[0], g_gameView[1], g_gameView[2], g_gameView[3]);
++		glScissor (g_gameView[0], g_gameView[1], g_gameView[2], g_gameView[3]);
+ 	}
+ }
+ REALIGN STDCALL void grColorCombine(GrCombineFunction_t function, GrCombineFactor_t factor, GrCombineLocal_t local, GrCombineOther_t other, BOOL invert)
+@@ -902,7 +2539,9 @@ REALIGN STDCALL void grDepthBufferMode(GrDepthBufferMode_t mode)
+ }
+ REALIGN STDCALL void grDepthMask(BOOL mask)
+ {
+-	drawTriangles();
++	if (!mask == !g_depthMask)
++		return;
++	WHY(FW_DEPTHMASK), drawTriangles();
+ 
+ 	g_depthMask = mask;
+ 	glDepthMask(g_depthMask);
+@@ -912,11 +2551,142 @@ REALIGN STDCALL void grDitherMode(GrDitherMode_t mode)
+ {
+ // 	fprintf(stderr, "grDitherMode: %d\n", mode);
+ }
++#ifdef GLIDE_BATCHING
++/* vertex k of the batch (triangle k / 3 or line k / 2): the arrays are flat lists of vertices */
++/* what every vertex of a draw call takes from the current state, read once per call: written
++ * through float pointers, the globals would be reloaded for every vertex */
++typedef struct
++{
++	float sx, sy, ox, oy;
++	uint16_t rect[4];
++	uint8_t blend[3];
++} VertexState;
++static inline void getVertexState(VertexState *st)
++{
++	st->sx = g_texScale[0] / 256.0f;
++	st->sy = g_texScale[1] / 256.0f;
++	st->ox = g_texOffset[0];
++	st->oy = g_texOffset[1];
++	memcpy(st->rect, g_texRect16, sizeof st->rect);
++	memcpy(st->blend, g_blendMode, sizeof st->blend);
++}
++/* vertex k of the batch (triangle k / 3, or line k / 2) */
++static inline void putVertex(uint32_t k, const GrVertex *v, const VertexState *st)
++{
++	BatchVertex *o = &g_batch[k];
++	const float oow = v->oow;
++
++	o->x = v->x - VertexSnap;
++	o->y = v->y - VertexSnap;
++	o->z = oow;
++	o->s = v->tmuvtx[0].sow * st->sx + oow * st->ox;
++	o->t = v->tmuvtx[0].tow * st->sy + oow * st->oy;
++	o->q = oow;
++	memcpy(o->rect, st->rect, sizeof o->rect);
++	o->color[0] = v->r;
++	o->color[1] = v->g;
++	o->color[2] = v->b;
++	o->color[3] = v->a;
++	o->fog[0] = 255 - g_fogTable[(uint16_t)(1.0f / oow)];
++	o->fog[1] = st->blend[0];
++	o->fog[2] = st->blend[1];
++	o->fog[3] = st->blend[2];
++}
++REALIGN STDCALL void grDrawTriangle(const GrVertex *a, const GrVertex *b, const GrVertex *c)
++{
++	VertexState st;
++	if (g_batchLines)
++	{
++		WHY(FW_LINES), drawTriangles();
++		g_batchLines = false;
++	}
++	getVertexState(&st);
++	const uint32_t k = g_trianglesCount * 3;
++	putVertex(k, a, &st);
++	putVertex(k + 1, b, &st);
++	putVertex(k + 2, c, &st);
++	if (++g_trianglesCount >= MaxTriangles)
++		WHY(FW_FULL), drawTriangles();
++}
++REALIGN STDCALL void grDrawLine(const GrVertex *a, const GrVertex *b)
++{
++	/* lines are batched like triangles (they used to be drawn one by one): line n takes
++	 * vertices 2n and 2n + 1 of the flat vertex arrays */
++	VertexState st;
++	if (!g_batchLines)
++	{
++		WHY(FW_LINES), drawTriangles();
++		g_batchLines = true;
++	}
++	getVertexState(&st);
++	const uint32_t k = g_trianglesCount * 2;
++	putVertex(k, a, &st);
++	putVertex(k + 1, b, &st);
++	if (++g_trianglesCount >= MaxTriangles * 3 / 2)
++		WHY(FW_FULL), drawTriangles();
++}
++#else
+ REALIGN STDCALL void grDrawTriangle(const GrVertex *a, const GrVertex *b, const GrVertex *c)
+ {
+ // 	fprintf(stderr, "grDrawTriangle\n");
+ 	const GrVertex *grVertices[3] = {a, b, c};
+ 	uint32_t i;
++	if (g_batchLines)
++	{
++		WHY(FW_LINES), drawTriangles();
++		g_batchLines = false;
++	}
++#ifdef GLIDE_TEXTURE_PAGES
++	/* from the page if the coordinates stay inside the texture */
++	const PageEntry *page = g_pageCur && g_textureEnabled && pageInside(grVertices, g_pageCur) ? g_pageCur : NULL;
++	const float texScale = page ? page->scale : 1.0f / 256.0f;
++	const float texOffsetS = page ? page->offsetS : 0.0f, texOffsetT = page ? page->offsetT : 0.0f;
++	if (!page && g_textureEnabled)
++		ownTextureNeeded();
++	g_selectedTexture = page ? g_pages[page->page] : g_ownTexture;
++#endif
++#ifdef GLIDE_TEXTURE_SLOTS
++	const float textureSlot = batchTextureSlot();
++#endif
++	PROFILE_BEGIN(E7ProfileTriangle);
++#if defined(GLIDE_TEXTURE_PAGES) && defined(GLIDE_SHADER_BLEND)
++	/* The same values as the loop below. Everything is read into locals first and the bytes are
++	 * written as words: with -fno-strict-aliasing every byte store made the compiler read the
++	 * vertex, the counters and the array addresses again (about 390 instructions a triangle). */
++	{
++		const uint32_t n = g_trianglesCount;
++		uint32_t *const color = (uint32_t *)&g_colorValues[n];
++		uint32_t *const fog = (uint32_t *)&g_fogCoord[n];
++		float *const tc = &g_textureCoord[n].vertex[0].s;
++		float *const pos = &g_vertices[n].vertex[0].x;
++		const uint32_t blendWord = (uint32_t)g_blendMode[0] << 8 | (uint32_t)g_blendMode[1] << 16 |
++		                           (uint32_t)g_blendMode[2] << 24;
++		const uint8_t *const fogTable = g_fogTable;
++# ifdef GLIDE_TEXTURE_SLOTS
++		const float slotValue = textureSlot;
++# else
++		const float slotValue = 0.0f;
++# endif
++		for (i = 0; i < 3; ++i)
++		{
++			const GrVertex *const v = grVertices[i];
++			const float x = v->x, y = v->y, oow = v->oow;
++			const float sow = v->tmuvtx[0].sow, tow = v->tmuvtx[0].tow;
++			const uint32_t r = (uint32_t)v->r, g = (uint32_t)v->g, b = (uint32_t)v->b, a = (uint32_t)v->a;
++			const uint32_t f = (uint8_t)(255 - fogTable[(uint16_t)(1.0f / oow)]);
++			color[i] = (r & 0xFF) | (g & 0xFF) << 8 | (b & 0xFF) << 16 | a << 24;
++			fog[i] = f | blendWord;
++			tc[i * 4 + 0] = sow * texScale + oow * texOffsetS;
++			tc[i * 4 + 1] = tow * texScale + oow * texOffsetT;
++			tc[i * 4 + 2] = slotValue;
++			tc[i * 4 + 3] = oow;
++			pos[i * 3 + 0] = x - VertexSnap;
++			pos[i * 3 + 1] = y - VertexSnap;
++			pos[i * 3 + 2] = oow;
++		}
++	}
++	if (0)
++#endif
+ 	for (i = 0; i < 3; ++i)
+ 	{
+ 		const GrVertex *grVertex = grVertices[i];
+@@ -926,62 +2696,115 @@ REALIGN STDCALL void grDrawTriangle(const GrVertex *a, const GrVertex *b, const
+ 		g_colorValues[g_trianglesCount].vertex[i].b = grVertex->b;
+ 		g_colorValues[g_trianglesCount].vertex[i].a = grVertex->a;
+ 
++#ifdef GLIDE_SHADER_BLEND
++		g_fogCoord[g_trianglesCount].vertex[i][0] = 255 - g_fogTable[(uint16_t)(1.0f / grVertex->oow)];
++		g_fogCoord[g_trianglesCount].vertex[i][1] = g_blendMode[0];
++		g_fogCoord[g_trianglesCount].vertex[i][2] = g_blendMode[1];
++		g_fogCoord[g_trianglesCount].vertex[i][3] = g_blendMode[2];
++#else
+ 		g_fogCoord[g_trianglesCount].vertex[i] = 255 - g_fogTable[(uint16_t)(1.0f / grVertex->oow)];
++#endif
+ 
++#ifdef GLIDE_TEXTURE_PAGES
++		g_textureCoord[g_trianglesCount].vertex[i].s = grVertex->tmuvtx[0].sow * texScale + grVertex->oow * texOffsetS;
++		g_textureCoord[g_trianglesCount].vertex[i].t = grVertex->tmuvtx[0].tow * texScale + grVertex->oow * texOffsetT;
++#else
+ 		g_textureCoord[g_trianglesCount].vertex[i].s = grVertex->tmuvtx[0].sow / 256.0f;
+ 		g_textureCoord[g_trianglesCount].vertex[i].t = grVertex->tmuvtx[0].tow / 256.0f;
++#endif
++#ifdef GLIDE_TEXTURE_SLOTS
++		g_textureCoord[g_trianglesCount].vertex[i].r = textureSlot;
++#endif
+ 		g_textureCoord[g_trianglesCount].vertex[i].q = grVertex->oow;
+ 
+ 		g_vertices[g_trianglesCount].vertex[i].x = grVertex->x - VertexSnap;
+ 		g_vertices[g_trianglesCount].vertex[i].y = grVertex->y - VertexSnap;
+ 		g_vertices[g_trianglesCount].vertex[i].z = grVertex->oow;
+ 	}
++	PROFILE_END(E7ProfileTriangle);
+ 	if (++g_trianglesCount >= MaxTriangles)
+ 	{
+-		drawTriangles();
++		WHY(FW_FULL), drawTriangles();
+ // 		fprintf(stderr, "Too many triangles!\n");
+ 	}
+ }
+ REALIGN STDCALL void grDrawLine(const GrVertex *a, const GrVertex *b)
+ {
+-//	fprintf(stderr, "grDrawLine: [%d]\n", g_trianglesCount);
+-	drawTriangles();
+-
+-	const GrVertex *grVertices[2] = {a, b};
++	const GrVertex *vertices[2] = {a, b};
+ 	uint32_t i;
++	if (!g_batchLines)
++	{
++		WHY(FW_LINES), drawTriangles();
++		g_batchLines = true;
++	}
++#ifdef GLIDE_TEXTURE_PAGES
++	ownTextureNeeded();
++	g_selectedTexture = g_ownTexture;
++#endif
++#ifdef GLIDE_TEXTURE_SLOTS
++	const float textureSlot = batchTextureSlot();
++#endif
+ 	for (i = 0; i < 2; ++i)
+ 	{
+-		g_colorValues->vertex[i].r = grVertices[i]->r;
+-		g_colorValues->vertex[i].g = grVertices[i]->g;
+-		g_colorValues->vertex[i].b = grVertices[i]->b;
+-		g_colorValues->vertex[i].a = grVertices[i]->a;
+-
+-		g_vertices->vertex[i].x = grVertices[i]->x - VertexSnap;
+-		g_vertices->vertex[i].y = grVertices[i]->y - VertexSnap;
+-		g_vertices->vertex[i].z = grVertices[i]->oow;
++		const GrVertex *v = vertices[i];
++		const uint32_t offset = g_trianglesCount * 2 + i;
++		const uint32_t index = offset / 3, slot = offset % 3;
++		g_colorValues[index].vertex[slot].r = v->r;
++		g_colorValues[index].vertex[slot].g = v->g;
++		g_colorValues[index].vertex[slot].b = v->b;
++		g_colorValues[index].vertex[slot].a = v->a;
++		g_vertices[index].vertex[slot].x = v->x - VertexSnap;
++		g_vertices[index].vertex[slot].y = v->y - VertexSnap;
++		g_vertices[index].vertex[slot].z = v->oow;
++		/* Preserve the texture and fog attributes used by single-line draws. */
++		g_textureCoord[index].vertex[slot] = g_textureCoord[0].vertex[i];
++#ifdef GLIDE_TEXTURE_SLOTS
++		g_textureCoord[index].vertex[slot].r = textureSlot;
++#endif
++#ifdef GLIDE_SHADER_BLEND
++		g_fogCoord[index].vertex[slot][0] = g_fogCoord[0].vertex[i][0];
++		g_fogCoord[index].vertex[slot][1] = g_blendMode[0];
++		g_fogCoord[index].vertex[slot][2] = g_blendMode[1];
++		g_fogCoord[index].vertex[slot][3] = g_blendMode[2];
++#else
++		g_fogCoord[index].vertex[slot] = g_fogCoord[0].vertex[i];
++#endif
+ 	}
+-	glDrawArrays(GL_LINES, 0, 2);
++	if (++g_trianglesCount >= MaxTriangles * 3 / 2)
++		WHY(FW_FULL), drawTriangles();
+ }
++#endif
+ REALIGN STDCALL void grFogColorValue(GrColor_t fogcolor)
+ {
+-	drawTriangles();
++	float fogColor[3];
++	convertColor(fogcolor, NULL, &fogColor[0], &fogColor[1], &fogColor[2], NULL);
++	if (memcmp(fogColor, g_fogColor, sizeof fogColor) == 0)
++		return;
++
++	WHY(FW_FOGCOLOR), drawTriangles();
+ 
+-	convertColor(fogcolor, NULL, &g_fogColor[0], &g_fogColor[1], &g_fogColor[2], NULL);
++	memcpy(g_fogColor, fogColor, sizeof fogColor);
+ 	glUniform3f(g_uFogColorLoc, g_fogColor[0], g_fogColor[1], g_fogColor[2]);
+ 
+ // 	fprintf(stderr, "grFogColorValue: 0x%.8X [%d]\n", fogcolor, g_trianglesCount);
+ }
+ REALIGN STDCALL void grFogMode(GrFogMode_t mode)
+ {
++	BOOL fogEnabled = g_fogEnabled;
+ 	switch (mode)
+ 	{
+ 		case GR_FOG_DISABLE:
+-			g_fogEnabled = 0.0f;
++			fogEnabled = 0.0f;
+ 			break;
+ 		case GR_FOG_WITH_TABLE:
+-			g_fogEnabled = 1.0f;
++			fogEnabled = 1.0f;
+ 			break;
+ 	}
++	if (fogEnabled == g_fogEnabled)
++		return;
++	/* the batched triangles were made with the old mode */
++	WHY(FW_FOGMODE), drawTriangles();
++	g_fogEnabled = fogEnabled;
+ 	glUniform1f(g_uFogEnabledLoc, g_fogEnabled);
+ // 	fprintf(stderr, "grFogMode: %X\n", mode);
+ }
+@@ -991,6 +2814,25 @@ REALIGN STDCALL void grGammaCorrectionValue(float value)
+ 		return;
+ 
+ 	g_gammaValue = value;
++	if (g_shaderProgramDisp && (value == 1.0f) != g_dispPlain)
++	{
++		/* the display program's other fragment shader */
++		const GLchar *src = value == 1.0f ? g_fShaderDispPlainSrc : g_fShaderDispSrc;
++		const GLint len = value == 1.0f ? sizeof(g_fShaderDispPlainSrc) - 1 : sizeof(g_fShaderDispSrc) - 1;
++		g_dispPlain = value == 1.0f;
++		glShaderSource(g_fShaderDisp, 1, &src, &len);
++		glCompileShader(g_fShaderDisp);
++		glLinkProgram(g_shaderProgramDisp);
++		g_aPositionLocDisp = glGetAttribLocation(g_shaderProgramDisp, "aPosition");
++		g_aTexCoordLocDisp = glGetAttribLocation(g_shaderProgramDisp, "aTexCoord");
++		g_uGammaLocDisp = glGetUniformLocation(g_shaderProgramDisp, "uGamma");
++		glUseProgram(g_shaderProgramDisp);
++		glUniform1i(glGetUniformLocation(g_shaderProgramDisp, "uTextureSampler"), 0);
++		glUseProgram(g_shaderProgram);
++	}
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++	__atomic_store_n(&renderGamma, (unsigned)(value * 100.0f + 0.5f), __ATOMIC_RELAXED);
++#endif
+ 
+ 	useGameProgram(false);
+ 	glUniform1f(g_uGammaLocDisp, g_gammaValue);
+@@ -1097,18 +2939,40 @@ REALIGN STDCALL void grTexCombineFunction(GrChipID_t tmu, GrTextureCombineFnc_t
+ }
+ REALIGN STDCALL void grTexDownloadMipMap(GrChipID_t tmu, uint32_t startAddress, uint32_t evenOdd, GrTexInfo *info)
+ {
+-	TextureInfo *ti = &g_textures[startAddress >> 2];
++	uint32_t size, bytes;
++	TextureInfo *ti;
++	if (!info || !info->data || (uint32_t)info->largeLod > 8 || startAddress >= TextureMem)
++		return;
++	size = 256u >> info->largeLod;
++	bytes = size * size * (info->format == GR_TEXFMT_P_8 ? 1 : 2);
++	if (bytes > TextureMem - startAddress)
++		return;
++	ti = &g_textures[startAddress >> 2];
+ 	ti->data = &g_textureMem[startAddress];
+ 	ti->palette = NULL;
++#ifdef GLIDE_TEXTURE_PAGES
++	ti->gen++;
++	ti->downloadFrame = g_pageFrame;
++	g_pageCur = NULL; /* triangles use the own texture: a pending conversion runs then */
++#endif
+ 	ti->fmt = info->format;
+-	ti->size = 256 >> info->largeLod;
++	ti->size = size;
+ 
+ 	uint16_t *dataIn  = (uint16_t *)info->data;
+ 	uint16_t *dataOut = (uint16_t *)ti->data;
+ 
+-	drawTriangles();
++#ifdef E7_TRACE
++	e7_texture_phase = 1; /* flush pending draws */
++#endif
++	WHY(FW_UPLOAD), drawTriangles();
++#ifdef E7_FLUSH_STATS
++	if (size <= 64) g_smallUploads++; else g_bigUploads++;
++#endif
+ 
+ 	// ARGB -> RGBA conversion or copy
++#ifdef E7_TRACE
++	e7_texture_phase = 2;
++#endif
+ 	uint32_t sqrSize = ti->size * ti->size, i;
+ 	switch (ti->fmt)
+ 	{
+@@ -1133,7 +2997,14 @@ REALIGN STDCALL void grTexDownloadMipMap(GrChipID_t tmu, uint32_t startAddress,
+ 			break;
+ 	}
+ 
++#ifdef E7_TRACE
++	e7_texture_phase = 3; /* upload to GLES */
++#endif
+ 	uploadTexture(ti);
++#ifdef E7_TRACE
++	++e7_texture_uploads;
++	e7_texture_phase = 0;
++#endif
+ 
+ //	fprintf(stderr, "grTexDownloadMipMap: 0x%.8X %d %u %u\n", startAddress, ti->fmt, ti->size, ti->id);
+ }
+@@ -1159,24 +3030,149 @@ REALIGN STDCALL void grTexMipMapMode(GrChipID_t tmu, GrMipMapMode_t mode, BOOL l
+ {
+ 	/* mode = 0 */
+ }
+-REALIGN STDCALL void grTexSource(GrChipID_t tmu, uint32_t startAddress, uint32_t evenOdd, GrTexInfo *info)
++/* bind the texture's own GL texture, converting it with the palette if that changed */
++static void ownTextureSet(TextureInfo *ti, uint32_t largeLod, BOOL newPalette)
+ {
+-	TextureInfo *ti = &g_textures[startAddress >> 2];
+-	drawTriangles();
+-	glBindTexture(GL_TEXTURE_2D, ti->id);
+-	if (info->format == GR_TEXFMT_P_8 && g_palette && ti->palette != g_palette)
++	if (!newPalette && ti->id == g_boundTexture)
++		return;
++	WHY(FW_PALETTE), drawTriangles();
++	if (ti->id != g_boundTexture)
++	{
++		PROFILE_BEGIN(E7ProfileTextureBind);
++		glBindTexture(GL_TEXTURE_2D, ti->id);
++		PROFILE_END(E7ProfileTextureBind);
++		g_boundTexture = ti->id;
++	}
++	if (newPalette)
+ 	{
++#ifdef E7_FLUSH_STATS
++		if (ti->size <= 64) g_smallPalette++;
++#endif
+ 		// Update only when palette or texture changes (let's assume every palette has different pointer)
+ 		// When texture changes, palette is NULL
+ 		uint8_t *data = ti->data;
+-		uint32_t size = 256 >> info->largeLod;
++		uint32_t size = 256 >> largeLod;
+ 		uint32_t sqrSize = size * size, i;
++		/* 16 bits a pixel, as on the 3dfx cards: 5551 when every used entry is opaque or clear,
++		   4444 when some are see-through (smoke, glass) */
++		uint16_t p5551[256], p4444[256];
++		uint8_t partial[256];
++		uint16_t *out = (uint16_t *)g_tmpTexture;
++		uint32_t seeThrough = 0;
++		GLenum glType;
++		for (i = 0; i < 256; ++i)
++		{
++			const uint32_t v = g_palette[i], a = v >> 24, r = (v >> 16) & 0xFF, g = (v >> 8) & 0xFF, b = v & 0xFF;
++			p5551[i] = (uint16_t)(((r >> 3) << 11) | ((g >> 3) << 6) | ((b >> 3) << 1) | (a >= 128));
++			p4444[i] = (uint16_t)(((r >> 4) << 12) | ((g >> 4) << 8) | ((b >> 4) << 4) | (a >> 4));
++			partial[i] = a != 0 && a != 0xFF;
++		}
+ 		for (i = 0; i < sqrSize; ++i)
++			seeThrough |= partial[data[i]];
++		if (seeThrough)
+ 		{
+-			uint32_t value = g_palette[data[i]];
+-			g_tmpTexture[i] = ((value >> 16) & 0x000000FF) | ((value << 16) & 0x00FF0000) | (value & 0xFF00FF00);
++			for (i = 0; i < sqrSize; ++i)
++				out[i] = p4444[data[i]];
++			glType = GL_UNSIGNED_SHORT_4_4_4_4;
+ 		}
+-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, g_tmpTexture);
++		else
++		{
++			for (i = 0; i < sqrSize; ++i)
++				out[i] = p5551[data[i]];
++			glType = GL_UNSIGNED_SHORT_5_5_5_1;
++		}
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++		advanceGraphicsProgress();
++#endif
++		{
++			PROFILE_BEGIN(E7ProfileTextureUpload);
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++			GL_TIMED(renderUploadTicks, glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, size, size, 0, GL_RGBA, glType, g_tmpTexture));
++#else
++			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, size, size, 0, GL_RGBA, glType, g_tmpTexture);
++#endif
++			PROFILE_END(E7ProfileTextureUpload);
++		}
++#ifdef GLIDE_NO_TEXTURE_ATLAS
++		countTextureStorage(ti->storageSize, size);
++		ti->storageSize = size;
++		ti->storageType = glType;
++		countRenderCall(&renderUploads);
++		countRenderCall(&renderPaletteUploads);
++		advanceGraphicsProgress();
++#endif
+ 		ti->palette = g_palette;
+ 	}
+ }
++REALIGN STDCALL void grTexSource(GrChipID_t tmu, uint32_t startAddress, uint32_t evenOdd, GrTexInfo *info)
++{
++	TextureInfo *ti = &g_textures[startAddress >> 2];
++	const BOOL newPalette = (info->format == GR_TEXFMT_P_8 && g_palette && ti->palette != g_palette);
++#ifdef GLIDE_BATCHING
++	g_texCurrent = ti;
++	atlasSetCurrent(ti);
++	if (ti->atlas)
++	{
++		if (newPalette)
++		{
++			const uint8_t *data = ti->data;
++			const uint32_t sqrSize = ti->size * ti->size;
++			uint32_t i;
++			WHY(FW_PALETTE), drawTriangles(); /* batched triangles may show the old colors */
++			for (i = 0; i < sqrSize; ++i)
++			{
++				const uint32_t value = g_palette[data[i]];
++				g_atlasBuf[i] = ((value >> 16) & 0x000000FF) | ((value << 16) & 0x00FF0000) | (value & 0xFF00FF00);
++			}
++			atlasWrite(&g_atlasUsers[ti->atlas - 1], g_atlasBuf);
++			ti->palette = g_palette;
++		}
++		if (g_boundTexture != g_atlas)
++		{
++			WHY(FW_PALETTE), drawTriangles();
++			atlasBind();
++		}
++		return;
++	}
++#endif
++#ifdef E7_FLUSH_STATS
++	if (g_texSeenFrame[startAddress >> 2] != g_texFrameNo)
++	{
++		unsigned b = 0;
++		g_texSeenFrame[startAddress >> 2] = g_texFrameNo;
++		g_texDistinct++;
++		while ((1u << b) < ti->size && b < 8) ++b;
++		g_texSizes[b]++;
++		if (ti->size <= 64 && info->format == GR_TEXFMT_P_8)
++			g_smallP8++;
++	}
++#endif
++#ifdef GLIDE_TEXTURE_PAGES
++	g_pageCur = g_pagesOn ? pageLookup(ti, info) : NULL;
++	g_ownTexture = ti->id;
++#endif
++#ifdef GLIDE_TEXTURE_PAGES
++	g_ownPending = NULL;
++#endif
++#ifdef GLIDE_TEXTURE_SLOTS
++	if (g_textureSlotLimit > 1)
++	{
++		g_selectedTexture = ti->id;
++		/* Palette updates still flush pending primitives before changing pixels. */
++		if (!newPalette)
++			return;
++#ifdef GLIDE_TEXTURE_PAGES
++		/* in a page with this palette: the own texture is converted only if a triangle needs it
++		 * (the game switches palettes about 10 times a frame, each ended the batch) */
++		if (g_pageCur)
++		{
++			g_ownPending = ti;
++			g_ownPendingLod = info->largeLod;
++			g_ownPendingPalette = g_palette;
++			return;
++		}
++#endif
++	}
++#endif
++	ownTextureSet(ti, info->largeLod, newPalette);
++}
+diff --git a/src/Timer.c b/src/Timer.c
+index ee5523e..f027045 100644
+--- a/src/Timer.c
++++ b/src/Timer.c
+@@ -6,6 +6,10 @@
+ 
+ static SDL_TimerID timerID;
+ 
++#ifdef E7_TRACE
++volatile unsigned e7_timer_started, e7_timer_ticks;
++#endif
++
+ typedef void Event;
+ STDCALL BOOL SetEvent_wrap(Event *event);
+ 
+@@ -52,12 +56,18 @@ static uint32_t timerCallback(uint32_t interval, void *param)
+ 	if (dword_4DDA70)
+ 		SetEvent_wrap(dword_4DDA70);
+ 
++#ifdef E7_TRACE
++	++e7_timer_ticks;
++#endif
+ 	return delay;
+ }
+ 
+ REALIGN void startTimer()
+ {
+ 	timerID = SDL_AddTimer(1, timerCallback, NULL);
++#ifdef E7_TRACE
++	e7_timer_started = timerID != 0;
++#endif
+ }
+ REALIGN void stopTimer()
+ {
+diff --git a/src/Wrapper.c b/src/Wrapper.c
+index 4925207..9113dfe 100644
+--- a/src/Wrapper.c
++++ b/src/Wrapper.c
+@@ -254,7 +254,7 @@ int32_t joystickAxes[2][12] = {{0, 1, 2, 3, 4, 5, 0, 0, 0, 0, 0, 0}, {0, 1, 2, 3
+ int32_t initialWinWidth = 640, initialWinHeight = 480, winWidth, winHeight, vSync = 1;
+ BOOL joystickApplyDeadzone = false, joystickDisableAxesInMenu = false;
+ int32_t joystickEscButton[2] = {-1, -1}, joystickResetButton[2] = {-1, -1}, joystickDPadButtons[2][4] = {{-1, -1, -1, -1}, {-1, -1, -1, -1}};
+-BOOL linearSoundInterpolation = false, keepAspectRatio = true, linearFiltering = true;
++BOOL linearSoundInterpolation = false, keepAspectRatio = true, linearFiltering = true, wideScreen = false;
+ uint32_t fullScreenFlag = SDL_WINDOW_FULLSCREEN_DESKTOP, broadcast = 0xFFFFFFFF;
+ uint16_t PORT1 = 1030, PORT2 = 1029;
+ #ifndef OPENGL1X
+@@ -472,6 +472,8 @@ void WrapperInit(void)
+ 				sscanf(line + 11, "%dx%d", &initialWinWidth, &initialWinHeight);
+ 			else if (!strncasecmp("KeepAspectRatio=", line, 16))
+ 				sscanf(line + 16, "%d", &keepAspectRatio);
++			else if (!strncasecmp("WideScreen=", line, 11))
++				sscanf(line + 11, "%d", &wideScreen);
+ 			else if (!strncasecmp("LinearTextureFiltering=", line, 23))
+ 				sscanf(line + 23, "%d", &linearFiltering);
+ 			else if (!strncasecmp("JoystickApplyDeadzone=", line, 22))

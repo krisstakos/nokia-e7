@@ -1,0 +1,8 @@
+title = "Quake II"
+needs = "baseq2/pak0.pak from your own copy"
+
+[[tree]]
+dest = "sources/quake2"
+changes = "upstream.patch"
+license = "GPL-2.0-or-later"
+files = "files"

@@ -1,0 +1,72 @@
+# Cross-compiles the portable part of the Moonlight client into
+# build-symbian/libmoonlight.a for the Nokia E7 (Symbian^3/Belle, ARMv6 + VFPv2):
+#   moonlight-common-c (RTSP, ENet control, RTP video/audio, FEC, input)
+#   enet, nanors (Reed-Solomon), mbedTLS 3.6 (TLS 1.2/1.3, PSA crypto, X.509)
+#   Opus (fixed point) for the audio stream
+# Invoked from the workspace: `make moonlight-lib`. The Qt app (moonlight.pro)
+# links it and owns main(), the DevVideo decoder and the audio output.
+SYMBIAN_EPOC32 ?= /opt/symbian/sdk/epoc32
+SYMBIAN_GCC    ?= /opt/symbian/gcc
+OUT            ?= build-symbian
+CROSS := $(SYMBIAN_GCC)/bin/arm-none-symbianelf-
+CC := $(CROSS)gcc
+AR := $(CROSS)ar
+
+MLC := third_party/moonlight-common-c
+MBED := third_party/mbedtls
+
+CFLAGS := -std=gnu11 -O2 -nostdinc -fno-strict-aliasing -fcommon \
+  -march=armv6k -mfpu=vfp -mfloat-abi=softfp -marm -mthumb-interwork -fsigned-char \
+  -include /opt/symbian/qt/mkspecs/common/symbian/symbianincludes.h \
+  --include=$(SYMBIAN_EPOC32)/include/gcce/gcce.h \
+  -D__SYMBIAN32__ -D__GCCE__ -D__EPOC32__ -D__MARM__ -D__EABI__ \
+  -D__MARM_ARMV5__ -D__MARM_INTERWORK__ -D__EXE__ \
+  -Ie7/compat \
+  -I$(SYMBIAN_EPOC32)/include/stdapis -I$(SYMBIAN_EPOC32)/include -I$(SYMBIAN_EPOC32)/include/variant \
+  -I$(SYMBIAN_GCC)/lib/gcc/arm-none-symbianelf/14.2.0/include \
+  -I$(MBED)/include -I$(CURDIR)/e7 -DMBEDTLS_USER_CONFIG_FILE='"mbedtls_e7_config.h"' \
+  $(EXTRA)
+
+MLC_SRC := $(wildcard $(MLC)/src/*.c) \
+  $(MLC)/nanors/rs.c $(MLC)/nanors/deps/obl/oblas_common.c $(MLC)/nanors/deps/obl/oblas_lite.c \
+  $(addprefix $(MLC)/enet/,callbacks.c compress.c host.c list.c packet.c peer.c protocol.c unix.c)
+MBED_SRC := $(wildcard $(MBED)/library/*.c)
+
+# Opus (decoder side is what's used; fixed point with ARMv5E/v6 inline asm)
+OPUS := third_party/opus
+include $(OPUS)/celt_sources.mk
+include $(OPUS)/silk_sources.mk
+include $(OPUS)/opus_sources.mk
+OPUS_SRC := $(addprefix $(OPUS)/,$(CELT_SOURCES) $(SILK_SOURCES) $(SILK_SOURCES_FIXED) $(OPUS_SOURCES))
+OPUS_CFLAGS := -DOPUS_BUILD -DFIXED_POINT -DVAR_ARRAYS -DHAVE_LRINT -DHAVE_LRINTF \
+  -DOPUS_ARM_ASM -DOPUS_ARM_INLINE_ASM -DOPUS_ARM_INLINE_EDSP -DOPUS_ARM_INLINE_MEDIA \
+  -I$(OPUS)/include -I$(OPUS)/celt -I$(OPUS)/silk -I$(OPUS)/silk/fixed -I$(OPUS)
+
+MLC_CFLAGS := -include e7/compat/e7_compat.h -DUSE_PSA_CRYPTO -DHAS_SOCKLEN_T -DNO_MSGAPI=1 -DE7_NET_TRACE=$(or $(E7_NET_TRACE),0) -DNDEBUG -D__E7__ \
+  -I$(MLC)/src -I$(MLC)/enet/include -I$(MLC)/nanors -I$(MLC)/nanors/deps -I$(MLC)/nanors/deps/obl
+
+obj = $(patsubst %.c,$(OUT)/%.o,$(1))
+MLC_OBJ  := $(call obj,$(MLC_SRC))
+MBED_OBJ := $(call obj,$(MBED_SRC))
+OPUS_OBJ := $(call obj,$(OPUS_SRC))
+
+$(OUT)/libmoonlight.a: $(MLC_OBJ) $(MBED_OBJ) $(OPUS_OBJ)
+	rm -f $@ && $(AR) rcs $@ $^
+
+$(OUT)/$(MLC)/%.o: $(MLC)/%.c $(wildcard e7/compat/*.h e7/compat/*/*.h) e7/mbedtls_e7_config.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(MLC_CFLAGS) $(EXTRA_FILE_CFLAGS) -c $< -o $@
+
+$(OUT)/$(MLC)/enet/callbacks.o: EXTRA_FILE_CFLAGS = -include e7/compat/enet_callbacks_e7.h
+$(OUT)/$(MLC)/enet/unix.o: EXTRA_FILE_CFLAGS = -include e7/compat/enet_unix_e7.h
+
+$(OUT)/$(MBED)/%.o: $(MBED)/%.c e7/mbedtls_e7_config.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OUT)/$(OPUS)/%.o: $(OPUS)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(OPUS_CFLAGS) -c $< -o $@
+
+clean:
+	rm -rf $(OUT)

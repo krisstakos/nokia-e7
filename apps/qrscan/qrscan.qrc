@@ -1,0 +1,6 @@
+<RCC><qresource prefix="/">
+  <file>qml/main.qml</file>
+  <file>qml/ResultPage.qml</file>
+  <file>qml/HistoryPage.qml</file>
+  <file>qml/PillButton.qml</file>
+</qresource></RCC>

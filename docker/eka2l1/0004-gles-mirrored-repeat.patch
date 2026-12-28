@@ -1,0 +1,41 @@
+diff --git a/src/emu/dispatch/include/dispatch/libraries/egl/def.h b/src/emu/dispatch/include/dispatch/libraries/egl/def.h
+index c2c8945..8b1ffd9 100644
+--- a/src/emu/dispatch/include/dispatch/libraries/egl/def.h
++++ b/src/emu/dispatch/include/dispatch/libraries/egl/def.h
+@@ -346,6 +346,7 @@ namespace eka2l1::dispatch {
+         GL_GENERATE_MIPMAP_EMU = 0x8191,
+         GL_REPEAT_EMU = 0x2901,
+         GL_CLAMP_TO_EDGE_EMU = 0x812F,
++        GL_MIRRORED_REPEAT_EMU = 0x8370,
+         GL_DEPTH_COMPONENT_EMU = 0x1902,
+         GL_DEPTH_COMPONENT16_EMU = 0x81A5,
+         GL_BYTE_EMU = 0x1400,
+diff --git a/src/emu/dispatch/src/libraries/gles_shared/gles_shared.cpp b/src/emu/dispatch/src/libraries/gles_shared/gles_shared.cpp
+index 2067985..13bd65d 100644
+--- a/src/emu/dispatch/src/libraries/gles_shared/gles_shared.cpp
++++ b/src/emu/dispatch/src/libraries/gles_shared/gles_shared.cpp
+@@ -313,6 +313,10 @@ namespace eka2l1::dispatch {
+                 res = drivers::addressing_option::clamp_to_edge;
+                 break;
+ 
++            case GL_MIRRORED_REPEAT_EMU: // core in ES 2.0 (sm64 shadows, water)
++                res = drivers::addressing_option::mirrored_repeat;
++                break;
++
+             default:
+                 return false;
+         }
+diff --git a/src/emu/drivers/src/graphics/backend/ogl/common_ogl.cpp b/src/emu/drivers/src/graphics/backend/ogl/common_ogl.cpp
+index 51b8bfd..1b29713 100644
+--- a/src/emu/drivers/src/graphics/backend/ogl/common_ogl.cpp
++++ b/src/emu/drivers/src/graphics/backend/ogl/common_ogl.cpp
+@@ -186,6 +186,9 @@ namespace eka2l1::drivers {
+         case addressing_option::repeat:
+             return GL_REPEAT;
+ 
++        case addressing_option::mirrored_repeat:
++            return GL_MIRRORED_REPEAT;
++
+         default:
+             break;
+         }

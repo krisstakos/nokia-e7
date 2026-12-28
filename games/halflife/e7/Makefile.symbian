@@ -1,0 +1,229 @@
+# Half-Life for the Nokia E7: Xash3D FWGS (engine, filesystem, ref_gl, ref_soft) and the
+# hlsdk-portable game/client libraries, statically linked into libhalflife.a.
+# Run inside nokia-cxx from the nokia-e7 root: `make halflife-lib`.
+#
+# Every former shared library (filesystem_stdio, ref_gles3compat, ref_soft, server, client) is
+# linked into one relocatable object whose only global symbol is its
+# lib_<name>_exports table (the scheme of Xash's scripts/waifulib/xshlib.py);
+# engine/platform/misc/lib_static.c looks entry points up in those tables.
+# To rebuild from scratch, delete build/halflife-e7.
+ifdef E7PROF
+# E7 workload profile (prof/run.sh, image nokia-skprof): the same sources and
+# flags for ARMv6+VFP Linux, run under qemu-arm -cpu arm1136. __SYMBIAN32__
+# keeps every E7 code path; E7PROF swaps only the clock (prof/prof_host.c).
+PARCH   := -march=armv6 -mfpu=vfp -mfloat-abi=softfp -marm -fsigned-char -D__SYMBIAN32__ -DE7PROF=1
+SYM_CC  := arm-linux-gnueabi-gcc $(PARCH)
+SYM_CXX := arm-linux-gnueabi-g++ $(PARCH)
+SYM_AR  := arm-linux-gnueabi-ar
+LD      := arm-linux-gnueabi-ld
+OBJCOPY := arm-linux-gnueabi-objcopy
+NM      := arm-linux-gnueabi-nm
+CXXINC  := /work/build/skprof/prefix/include
+else
+include /opt/symbian/cxx/symbian-cxx.mk
+LD    := /opt/symbian/gcc/bin/arm-none-symbianelf-ld
+OBJCOPY := /opt/symbian/gcc/bin/arm-none-symbianelf-objcopy
+NM    := /opt/symbian/gcc/bin/arm-none-symbianelf-nm
+CXXINC := /opt/symbian/cxx/include
+endif
+W     ?= /work
+XASH  := $(W)/sources/xash3d-fwgs
+HLSDK := $(W)/sources/hlsdk-portable
+E7    := $(W)/games/halflife/e7
+OUT   ?= /work/build/halflife-e7
+
+OPT := -O2 -fno-strict-aliasing -ffunction-sections
+XDEFS := -DXASH_STATIC_LIBS=1 -DXASH_NO_LIBDL=1 -DXASH_BUILD_COMMIT=\"e7\" -DXASH_BUILD_BRANCH=\"nokia-e7\" \
+  -DXASH_BUILD_COMMIT_DATE=\"2026-11-12\" -DHAVE_STRNLEN=1 -DHAVE_STRCASECMP=1 -include strings.h
+XINC := -I$(XASH)/engine -I$(XASH)/engine/common -I$(XASH)/engine/common/imagelib -I$(XASH)/engine/common/soundlib \
+  -I$(XASH)/engine/client -I$(XASH)/engine/client/vgui -I$(XASH)/engine/server -I$(XASH)/engine/platform \
+  -I$(XASH)/common -I$(XASH)/public -I$(XASH)/pm_shared -I$(XASH)/filesystem \
+  -I$(XASH)/3rdparty/library_suffix/include -I$(E7)/platform -I$(XASH)/3rdparty/bzip2/bzip2 \
+  -I$(XASH)/3rdparty/MultiEmulator/include -I$(CXXINC)
+CFLAGS := -std=gnu11 $(OPT) $(XDEFS) $(XINC) -w $(EXTRA)
+
+# ---- engine ---------------------------------------------------------------
+ENGINE_SRC := $(wildcard $(XASH)/engine/common/*.c $(XASH)/engine/common/imagelib/*.c \
+  $(XASH)/engine/common/soundlib/*.c $(XASH)/engine/server/*.c \
+  $(XASH)/engine/client/*.c $(XASH)/engine/client/*/*.c $(XASH)/public/*.c \
+  $(XASH)/3rdparty/MultiEmulator/src/*.c $(E7)/platform/*.c) \
+  $(XASH)/engine/platform/misc/lib_static.c \
+  $(addprefix $(XASH)/3rdparty/bzip2/bzip2/,blocksort.c huffman.c crctable.c randtable.c compress.c decompress.c bzlib.c) \
+  $(wildcard $(XASH)/engine/common/http/*.c) $(XASH)/3rdparty/library_suffix/src/library_suffix.c
+# no opus: voice chat and .opus music are stubbed in platform/stubs_e7.c
+ENGINE_SRC := $(filter-out %/whereami.c %/snd_ogg_opus.c %/voice.c,$(ENGINE_SRC))
+ENGINE_DEFS := -DENGINE_DLL=1 -DXASH_REF_GLES3COMPAT_ENABLED=1 -DXASH_REF_SOFT_ENABLED=1 -I$(OUT) -I$(XASH)/3rdparty/mpg123/mpg123/src/include -include $(E7)/platform/e7_compat.h
+
+# ---- libmpg123 (Half-Life's music is mp3): generic C Layer III decoder -------
+MPG := $(XASH)/3rdparty/mpg123
+MPG_SRC := $(MPG)/mpg123/src/compat/compat_str.c $(MPG)/stub.c $(addprefix $(MPG)/mpg123/src/libmpg123/,dct64.c \
+  equalizer.c feature.c format.c frame.c id3.c index.c layer3.c libmpg123.c optimize.c parse.c readers.c synth.c tabinit.c)
+MPG_DEFS := -DOPT_GENERIC -DREAL_IS_FLOAT -I$(OUT)/mpg123 -I$(MPG) -I$(MPG)/mpg123/src/include -I$(MPG)/mpg123/src/libmpg123
+# config.h exactly as the waf build makes it (CONFIG_H table in its wscript)
+$(OUT)/mpg123/config.h: $(MPG)/wscript $(MPG)/mpg123/src/config.h.in
+	@mkdir -p $(dir $@)
+	python3 -c 'import sys; exec(open(sys.argv[1]).read()); \
+	  F = type("F", (), {"__init__": lambda s, p: setattr(s, "p", p), "read": lambda s: open(s.p).read(), \
+	    "write": lambda s, d: open(s.p, "w").write(d)}); \
+	  T = type("T", (), {}); t = T(); t.inputs = [F(sys.argv[2])]; t.outputs = [F(sys.argv[3])]; \
+	  gen_config_h(t)' $(MPG)/wscript $(MPG)/mpg123/src/config.h.in $@
+
+# ---- filesystem_stdio / ref_soft -----------------------------------------
+FS_SRC  := $(filter-out %/android.c,$(wildcard $(XASH)/filesystem/*.c)) $(XASH)/3rdparty/miniz/miniz.c
+FS_DEFS := -I$(XASH)/3rdparty/miniz
+FS_SRC  += $(XASH)/3rdparty/library_suffix/src/library_suffix.c $(XASH)/filesystem/VFileSystem009.cpp
+SOFT_SRC := $(wildcard $(XASH)/ref/soft/*.c $(XASH)/ref/common/*.c)
+SOFT_DEFS := -DREF_DLL=1 -I$(XASH)/ref/common -I$(XASH)/ref/soft
+# ref_gl over OpenGL ES 2.0 through gl2_shim (the "gles3compat" flavour; it
+# also runs ES 2.0 with -minshaders). GL entry points come from the engine's
+# GL_GetProcAddress (platform/vid_e7.c).
+GL_SRC  := $(wildcard $(XASH)/ref/gl/*.c $(XASH)/ref/gl/gl2_shim/*.c $(XASH)/ref/common/*.c)
+GL_DEFS := -DREF_DLL=1 -DXASH_GLES3COMPAT=1 -I$(XASH)/ref/common -I$(XASH)/ref/gl
+
+obj = $(patsubst $(W)/%,$(OUT)/$(1)/%.o,$(2))
+
+# ---- hlsdk-portable: server (hl) and client ---------------------------------
+HLDEFS := -D_LINUX -DLINUX -Dstricmp=strcasecmp -Dstrnicmp=strncasecmp -D_snprintf=snprintf -D_vsnprintf=vsnprintf \
+  -DCLIENT_WEAPONS -DCROWBAR_FIX_RAPID_CROWBAR -DSPEAKABLE_TARGETS -DHD_HUD_DEFAULT -DXASH_STATIC_GAMELIB
+HLCXX := -std=gnu++14 -fno-exceptions -fno-rtti -Wno-invalid-offsetof
+HLC   := -std=gnu11
+HL_COMMON_SRC := $(HLSDK)/pm_shared/pm_debug.c $(HLSDK)/pm_shared/pm_math.c $(HLSDK)/pm_shared/pm_shared.c \
+  $(HLSDK)/public/safe_snprintf.c $(HLSDK)/external/openbsd/strlcpy.c $(HLSDK)/external/openbsd/strlcat.c \
+  $(HLSDK)/game_shared/vcs_info.c
+SV_SRC := $(filter-out %/mpstubb.cpp %/Wxdebug.cpp %/stats.cpp,$(wildcard $(HLSDK)/dlls/*.cpp)) $(HLSDK)/game_shared/voice_gamemgr.cpp $(HL_COMMON_SRC)
+SV_INC := -I$(HLSDK)/dlls -I$(HLSDK)/dlls/wpn_shared -I$(HLSDK)/common -I$(HLSDK)/engine -I$(HLSDK)/pm_shared \
+  -I$(HLSDK)/game_shared -I$(HLSDK)/public
+CL_WPN := crossbow crowbar egon gauss handgrenade hornetgun mp5 python rpg satchel shotgun squeakgrenade tripmine glock
+CL_SRC := $(addprefix $(HLSDK)/dlls/,$(addsuffix .cpp,$(CL_WPN))) $(wildcard $(HLSDK)/cl_dll/*.cpp $(HLSDK)/cl_dll/hl/*.cpp) \
+  $(addprefix $(HLSDK)/game_shared/,vgui_checkbutton2.cpp vgui_grid.cpp vgui_helpers.cpp vgui_listbox.cpp vgui_loadtga.cpp \
+    vgui_scrollbar2.cpp vgui_slider2.cpp voice_banmgr.cpp) $(HL_COMMON_SRC)
+CL_SRC := $(filter-out %/GameStudioModelRenderer_Sample.cpp %/input_goldsource.cpp,$(CL_SRC))
+CL_INC := -I$(HLSDK)/cl_dll -I$(HLSDK)/cl_dll/hl -I$(HLSDK)/dlls -I$(HLSDK)/dlls/wpn_shared -I$(HLSDK)/common \
+  -I$(HLSDK)/engine -I$(HLSDK)/pm_shared -I$(HLSDK)/game_shared -I$(HLSDK)/public -I$(HLSDK)/utils/vgui/include
+VG_SRC := $(wildcard $(HLSDK)/freevgui/*.cpp $(HLSDK)/freevgui/controls/*.cpp $(HLSDK)/freevgui/platform/common/*.cpp \
+  $(HLSDK)/freevgui/platform/posix/*.cpp $(HLSDK)/freevgui/platform/xash3d-fwgs/*.cpp)
+VG_INC := -I$(HLSDK)/freevgui -I$(HLSDK)/engine -I$(HLSDK)/common -I$(HLSDK)/public
+SV_OBJ := $(call obj,server,$(SV_SRC))
+CL_OBJ := $(call obj,client,$(CL_SRC)) $(call obj,vgui,$(VG_SRC))
+
+$(OUT)/server/%.cpp.o: $(W)/%.cpp
+	@mkdir -p $(dir $@)
+	$(SYM_CXX) $(OPT) $(HLCXX) $(HLDEFS) $(SV_INC) -w -c $< -o $@
+$(OUT)/server/%.c.o: $(W)/%.c
+	@mkdir -p $(dir $@)
+	$(SYM_CC) $(OPT) $(HLC) $(HLDEFS) $(SV_INC) -w -c $< -o $@
+$(OUT)/client/%.cpp.o: $(W)/%.cpp
+	@mkdir -p $(dir $@)
+	$(SYM_CXX) $(OPT) $(HLCXX) $(HLDEFS) -DCLIENT_DLL -DINTERNAL_VGUI_SUPPORT $(CL_INC) -w -c $< -o $@
+$(OUT)/client/%.c.o: $(W)/%.c
+	@mkdir -p $(dir $@)
+	$(SYM_CC) $(OPT) $(HLC) $(HLDEFS) -DCLIENT_DLL $(CL_INC) -w -c $< -o $@
+$(OUT)/vgui/%.cpp.o: $(W)/%.cpp
+	@mkdir -p $(dir $@)
+	$(SYM_CXX) $(OPT) -std=gnu++14 -fno-exceptions -DINTERNAL_VGUI_SUPPORT $(HLDEFS) $(VG_INC) -w -c $< -o $@
+
+# ---- mainui (menu) ----------------------------------------------------------
+MUI := $(XASH)/3rdparty/mainui
+MENU_SRC := $(wildcard $(MUI)/*.cpp $(MUI)/miniutl/*.cpp $(MUI)/font/*.cpp $(MUI)/menus/*.cpp $(MUI)/menus/dynamic/*.cpp \
+  $(MUI)/model/*.cpp $(MUI)/controls/*.cpp)
+MENU_FLAGS := -std=gnu++14 -fno-rtti -DSTDINT_H="<cstdint>" -DMAINUI_USE_CUSTOM_FONT_RENDER=1 -DMAINUI_USE_STB=1 \
+  -I$(MUI) -I$(MUI)/miniutl -I$(MUI)/font -I$(MUI)/controls -I$(MUI)/menus -I$(MUI)/model \
+  -I$(MUI)/sdk_includes/common -I$(MUI)/sdk_includes/engine -I$(MUI)/sdk_includes/public -I$(MUI)/sdk_includes/pm_shared
+MENU_OBJ := $(call obj,menu,$(MENU_SRC))
+$(OUT)/menu/%.cpp.o: $(W)/%.cpp
+	@mkdir -p $(dir $@)
+	$(SYM_CXX) $(OPT) $(MENU_FLAGS) -w -c $< -o $@
+$(OUT)/menu_exports.c: $(E7)/exports/menu.txt
+
+# exports of the game libraries: every function with C linkage they define
+# (GetEntityAPI..., the LINK_ENTITY_TO_CLASS spawn functions, Initialize, HUD_*...)
+$(OUT)/%.partial.o:
+	$(LD) -r --force-group-allocation -o $@ $^
+$(OUT)/server.partial.o: $(SV_OBJ)
+$(OUT)/client.partial.o: $(CL_OBJ)
+$(OUT)/%_exports.txt: $(OUT)/%.partial.o
+	$(NM) -g --defined-only $< | awk '$$2=="T" && $$3 !~ /^_Z/ && $$3 !~ /^__/ {print $$3}' | sort -u > $@
+$(OUT)/server_exports.c: $(OUT)/server_exports.txt
+$(OUT)/client_exports.c: $(OUT)/client_exports.txt
+ENGINE_OBJ := $(call obj,engine,$(ENGINE_SRC)) $(call obj,mpg,$(MPG_SRC))
+$(call obj,mpg,$(MPG_SRC)): $(OUT)/mpg123/config.h
+$(OUT)/engine/sources/xash3d-fwgs/engine/client/soundlib/snd_mp3.c.o: $(OUT)/mpg123/config.h
+$(OUT)/mpg/%.c.o: $(W)/%.c
+	@mkdir -p $(dir $@)
+	$(SYM_CC) -std=gnu11 $(OPT) $(MPG_DEFS) -I$(XASH)/3rdparty/library_suffix/include -w -c $< -o $@
+FS_OBJ     := $(call obj,fs,$(FS_SRC))
+SOFT_OBJ   := $(call obj,soft,$(SOFT_SRC))
+GL_OBJ     := $(call obj,gl,$(GL_SRC))
+
+LIBS := filesystem_stdio ref_gles3compat ref_soft server client menu
+
+all: $(OUT)/libhalflife.a $(OUT)/extras.pk3
+
+# Xash's own assets (touch buttons, fonts, menu art; no Valve data), mounted
+# from valve/ by the engine; the frontend copies it there
+$(OUT)/extras.pk3:
+	@mkdir -p $(OUT)
+	rm -f $@ && cd $(XASH)/3rdparty/extras/xash-extras && \
+	  zip -qr9 $@ . -x 'scripts/*' -x '.*' -x '*/.*' -x '*.svg'
+
+engine: $(ENGINE_OBJ)
+
+$(OUT)/libhalflife.a: $(ENGINE_OBJ) $(foreach l,$(LIBS),$(OUT)/$(l).o)
+	rm -f $@ && $(SYM_AR) rcs $@ $^
+
+$(OUT)/generated_library_tables.h: $(E7)/Makefile.symbian
+	@mkdir -p $(OUT)
+	( for l in $(LIBS); do echo "extern table_t lib_$${l}_exports[];"; done; \
+	  echo "struct {const char *name;void *func;} libs[] = {"; \
+	  for l in $(LIBS); do echo "{ \"$$l\", &lib_$${l}_exports },"; done; \
+	  echo "{0,0}};" ) > $@
+
+$(OUT)/engine/sources/xash3d-fwgs/engine/platform/misc/lib_static.c.o: $(OUT)/generated_library_tables.h
+$(OUT)/engine/sources/xash3d-fwgs/3rdparty/bzip2/bzip2/bzlib.c.o: $(OUT)/bz_version.h
+$(OUT)/bz_version.h:
+	@mkdir -p $(OUT)
+	echo '#define BZ_VERSION "1.1.0"' > $@
+
+# export table for a library: exports/<name>.txt -> <name>_exports.c
+$(OUT)/filesystem_stdio_exports.c: $(E7)/exports/filesystem_stdio.txt
+$(OUT)/ref_soft_exports.c: $(E7)/exports/ref_soft.txt
+$(OUT)/ref_gles3compat_exports.c: $(E7)/exports/ref_gles3compat.txt
+$(OUT)/%_exports.c:
+	@mkdir -p $(OUT)
+	( while read e; do [ -n "$$e" ] && echo "extern void $$e(void);"; done < $(firstword $^); \
+	  echo "struct {const char *name;void *func;} lib_$*_exports[] = {"; \
+	  while read e; do [ -n "$$e" ] && echo "{ \"$$e\", (void*)&$$e },"; done < $(firstword $^); \
+	  echo "{0,0}};" ) > $@
+$(OUT)/%_exports.o: $(OUT)/%_exports.c
+	$(SYM_CC) -c $< -o $@
+
+define RELOC
+$(OUT)/$(1).o: $(2) $(OUT)/$(1)_exports.o
+	$(LD) -r --force-group-allocation -o $(OUT)/$(1).unstripped.o $$^
+	$(OBJCOPY) -G lib_$(1)_exports $(OUT)/$(1).unstripped.o $$@
+endef
+$(eval $(call RELOC,filesystem_stdio,$(FS_OBJ)))
+$(eval $(call RELOC,ref_soft,$(SOFT_OBJ)))
+$(eval $(call RELOC,ref_gles3compat,$(GL_OBJ)))
+$(eval $(call RELOC,server,$(OUT)/server.partial.o))
+$(eval $(call RELOC,client,$(OUT)/client.partial.o))
+$(eval $(call RELOC,menu,$(MENU_OBJ)))
+
+$(OUT)/engine/%.c.o: $(W)/%.c
+	@mkdir -p $(dir $@)
+	$(SYM_CC) $(CFLAGS) $(ENGINE_DEFS) -c $< -o $@
+$(OUT)/fs/%.cpp.o: $(W)/%.cpp
+	@mkdir -p $(dir $@)
+	$(SYM_CXX) -std=gnu++14 -fno-exceptions -fno-rtti -DALLOCA_H="<stdlib.h>" -Dalloca=__builtin_alloca $(OPT) $(XDEFS) $(XINC) $(FS_DEFS) -w -c $< -o $@
+$(OUT)/fs/%.c.o: $(W)/%.c
+	@mkdir -p $(dir $@)
+	$(SYM_CC) $(CFLAGS) $(FS_DEFS) -c $< -o $@
+$(OUT)/soft/%.c.o: $(W)/%.c
+	@mkdir -p $(dir $@)
+	$(SYM_CC) $(SOFT_DEFS) $(CFLAGS) -c $< -o $@
+$(OUT)/gl/%.c.o: $(W)/%.c
+	@mkdir -p $(dir $@)
+	$(SYM_CC) $(GL_DEFS) $(CFLAGS) -c $< -o $@
+
+.PHONY: all engine
+.SECONDARY:

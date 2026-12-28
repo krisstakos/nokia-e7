@@ -1,0 +1,35 @@
+Changes to https://github.com/dlbeer/quirc.git for the Nokia E7.
+Base commit: 92ebeb5430247769c13c7836e6855fd75b75c850
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: ISC
+
+diff --git a/lib/identify.c b/lib/identify.c
+index c149c21..29544a1 100644
+--- a/lib/identify.c
++++ b/lib/identify.c
+@@ -97,6 +97,14 @@ static void perspective_setup(quirc_float_t *c,
+ 		hden;
+ }
+ 
++/* E7 port: round to nearest inline. rint() is a library call in software
++ * double precision on Symbian, and perspective_map runs ~150,000 times
++ * per frame while fitting a grid: it made a frame with a code ~250 ms. */
++static inline int round_to_int(quirc_float_t x)
++{
++	return x >= 0 ? (int)(x + (quirc_float_t)0.5) : -(int)((quirc_float_t)0.5 - x);
++}
++
+ static void perspective_map(const quirc_float_t *c,
+ 			    quirc_float_t u, quirc_float_t v, struct quirc_point *ret)
+ {
+@@ -104,8 +112,8 @@ static void perspective_map(const quirc_float_t *c,
+ 	quirc_float_t x = (c[0]*u + c[1]*v + c[2]) * den;
+ 	quirc_float_t y = (c[3]*u + c[4]*v + c[5]) * den;
+ 
+-	ret->x = (int) rint(x);
+-	ret->y = (int) rint(y);
++	ret->x = round_to_int(x);
++	ret->y = round_to_int(y);
+ }
+ 
+ static void perspective_unmap(const quirc_float_t *c,

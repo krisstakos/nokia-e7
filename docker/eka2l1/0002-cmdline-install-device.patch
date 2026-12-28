@@ -1,0 +1,83 @@
+--- a/src/emu/qt/include/qt/cmdhandler.h
++++ b/src/emu/qt/include/qt/cmdhandler.h
+@@ -30,6 +30,7 @@
+ bool handle_command_line_help(const int argc, const char **argv);
+ 
+ bool app_install_option_handler(eka2l1::common::arg_parser *parser, void *userdata, std::string *err);
++bool device_install_option_handler(eka2l1::common::arg_parser *parser, void *userdata, std::string *err);
+ bool package_remove_option_handler(eka2l1::common::arg_parser *parser, void *userdata, std::string *err);
+ bool app_specifier_option_handler(eka2l1::common::arg_parser *parser, void *userdata, std::string *err);
+ bool help_option_handler(eka2l1::common::arg_parser *parser, void *userdata, std::string *err);
+--- a/src/emu/qt/src/cmdhandler.cpp
++++ b/src/emu/qt/src/cmdhandler.cpp
+@@ -26,6 +26,9 @@
+ #include <qt/mainwindow.h>
+ #include <qt/state.h>
+ #include <system/devices.h>
++#include <system/installation/firmware.h>
++#include <common/fileutils.h>
++#include <cstdlib>
+ 
+ #include <package/manager.h>
+ 
+@@ -92,6 +95,9 @@
+                            "\t\t\t Example: --device RH-29",
+         device_set_option_handler);
+     parser.add("--install, -i", "Install a SIS.", app_install_option_handler);
++    parser.add("--install-device", "Install a device from its firmware (the .vpl file next to the .fpsx files), then exit.\n"
++                                   "\t\t\t  Multi-variant firmware: set EKA2L1_FIRMWARE_VARIANT to part of the variant name (default: the first).",
++        device_install_option_handler);
+     parser.add("--remove, -r", "Remove an package.", package_remove_option_handler);
+     parser.add("--fullscreen, -f", "Display the emulator in fullscreen.", fullscreen_option_handler);
+     parser.add("--mount, -m", "Load a folder/zip as a Game Card ROM.", mount_card_option_handler);
+@@ -147,6 +153,50 @@
+     return true;
+ }
+ 
++// Headless counterpart of File > Install device > Firmware (VPL): for scripted setups
++// (containers, CI) that have no one to click through the dialog. Exits when done.
++bool device_install_option_handler(eka2l1::common::arg_parser *parser, void *userdata, std::string *err) {
++    const char *vpl = parser->next_token();
++
++    if (!vpl) {
++        *err = "Request to install a device, but no VPL file given";
++        return false;
++    }
++
++    desktop::emulator *emu = reinterpret_cast<desktop::emulator *>(userdata);
++    device_manager *dvcmngr = emu->symsys->get_device_manager();
++
++    const std::string rom_resident_path = eka2l1::add_path(emu->conf.storage, "roms/");
++    eka2l1::common::create_directories(rom_resident_path);
++
++    const char *wanted = std::getenv("EKA2L1_FIRMWARE_VARIANT");
++    auto choose_variant = [wanted](const std::vector<std::string> &variants) {
++        int chosen = 0;
++        for (std::size_t i = 0; i < variants.size(); i++) {
++            if (wanted && variants[i].find(wanted) != std::string::npos) {
++                chosen = static_cast<int>(i);
++            }
++        }
++        for (std::size_t i = 0; i < variants.size(); i++) {
++            std::cout << (static_cast<int>(i) == chosen ? " * " : "   ") << variants[i] << std::endl;
++        }
++        return chosen;
++    };
++
++    std::cout << "Installing device from " << vpl << std::endl;
++    const device_installation_error error = eka2l1::install_firmware(dvcmngr, vpl, emu->conf.storage, rom_resident_path,
++        false, choose_variant, [](const std::size_t, const std::size_t) {}, []() { return false; });
++
++    if (error != device_installation_none) {
++        std::cout << "Device installation failed (error " << static_cast<int>(error) << ")" << std::endl;
++        std::_Exit(1);
++    }
++
++    dvcmngr->save_devices();
++    std::cout << "Device installed" << std::endl;
++    std::_Exit(0);
++}
++
+ bool package_remove_option_handler(eka2l1::common::arg_parser *parser, void *userdata, std::string *err) {
+     const char *uid = parser->next_token();
+ 

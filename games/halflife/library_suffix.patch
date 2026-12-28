@@ -1,0 +1,72 @@
+Changes to https://github.com/FWGS/xash3d-fwgs.git (3rdparty/library_suffix) for the Nokia E7.
+Base commit: 0d4aec027312308d60de0f8eb087a68ce09623d6
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: Unlicense
+
+diff --git a/include/build.h b/include/build.h
+index b92c51e..7ee7d76 100644
+--- a/include/build.h
++++ b/include/build.h
+@@ -80,6 +80,7 @@ Then you can use another oneliner to query all variables:
+ #undef XASH_PS4
+ #undef XASH_PSP
+ #undef XASH_PSVITA
++#undef XASH_SYMBIAN
+ #undef XASH_RISCV
+ #undef XASH_RISCV_DOUBLEFP
+ #undef XASH_RISCV_SINGLEFP
+@@ -108,7 +109,10 @@ Then you can use another oneliner to query all variables:
+ 	#define XASH_POSIX 1
+ 	// OpenOrbis toolchain targets FreeBSD, but libc++ headers undefine __FreeBSD__
+ 	// so PS4 must be checked first to get same result in C and C++
+-	#if defined __ORBIS__
++	// Symbian first: the E7 profiler builds the phone's code with a Linux compiler
++	#if defined __SYMBIAN32__
++		#define XASH_SYMBIAN 1
++	#elif defined __ORBIS__
+ 		#define XASH_PS4 1
+ 	#elif defined __linux__
+ 		#if defined __ANDROID__
+@@ -158,7 +162,7 @@ Then you can use another oneliner to query all variables:
+ // but we still need XASH_MOBILE_PLATFORM for the engine.
+ // So this macro is defined entirely in build-system: see main wscript
+ // HLSDK/PrimeXT/other SDKs users note: you may ignore this macro
+-#if ( XASH_ANDROID && !XASH_TERMUX ) || XASH_IOS || XASH_NSWITCH || XASH_PSVITA || XASH_SAILFISH
++#if ( XASH_ANDROID && !XASH_TERMUX ) || XASH_IOS || XASH_NSWITCH || XASH_PSVITA || XASH_SYMBIAN || XASH_SAILFISH
+ 	#define XASH_MOBILE_PLATFORM 1
+ #endif
+ 
+diff --git a/include/buildenums.h b/include/buildenums.h
+index c91f5e6..f86c66b 100644
+--- a/include/buildenums.h
++++ b/include/buildenums.h
+@@ -61,6 +61,7 @@ For more information, please refer to <http://unlicense.org/>
+ #define PLATFORM_PSP        18
+ #define PLATFORM_IOS    	19
+ #define PLATFORM_PS4        20
++#define PLATFORM_SYMBIAN    21
+ 
+ #if XASH_WIN32
+ 	#define XASH_PLATFORM PLATFORM_WIN32
+@@ -88,6 +89,8 @@ For more information, please refer to <http://unlicense.org/>
+ 	#define XASH_PLATFORM PLATFORM_IRIX
+ #elif XASH_NSWITCH
+ 	#define XASH_PLATFORM PLATFORM_NSWITCH
++#elif XASH_SYMBIAN
++	#define XASH_PLATFORM PLATFORM_SYMBIAN
+ #elif XASH_PSVITA
+ 	#define XASH_PLATFORM PLATFORM_PSVITA
+ #elif XASH_WASI
+diff --git a/src/library_suffix.c b/src/library_suffix.c
+index 8f2b21a..19580cf 100644
+--- a/src/library_suffix.c
++++ b/src/library_suffix.c
+@@ -81,6 +81,8 @@ const char *Q_PlatformStringByID( const int platform )
+ 		return "psp";
+ 	case PLATFORM_PS4:
+ 		return "ps4";
++	case PLATFORM_SYMBIAN:
++		return "symbian";
+ 	}
+ 
+ 	return "unknown";

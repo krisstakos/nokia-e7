@@ -1,0 +1,14 @@
+*
+!tools/rofstool.py
+!tools/fpsxpack.py
+!tools/e32decomp.py
+!webeditor/server.py
+!webeditor/components.py
+!webeditor/importer.py
+!webeditor/static/
+!webeditor/assets/
+!webeditor/e7hid.py
+!webeditor/lockscreen.py
+!webeditor/preinstall.py
+!webeditor/sysaprestart.py
+!webeditor/tweaks.py

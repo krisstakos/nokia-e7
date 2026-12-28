@@ -1,0 +1,57 @@
+Changes to https://github.com/notaz/pcsx_rearmed.git for the Nokia E7.
+Base commit: 7838055e892061f3f5775ff9f6bb3d3d9c7fe742
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: GPL-2.0-or-later
+
+diff --git a/plugins/dfsound/out.c b/plugins/dfsound/out.c
+index 4443dae..dd61b57 100644
+--- a/plugins/dfsound/out.c
++++ b/plugins/dfsound/out.c
+@@ -30,7 +30,9 @@ void SetupSound(void)
+ #ifdef HAVE_PULSE
+ 		REGISTER_DRIVER(pulse);
+ #endif
+-#ifdef HAVE_LIBRETRO
++#if defined(HAVE_C2C)
++		REGISTER_DRIVER(c2c);
++#elif defined(HAVE_LIBRETRO)
+ 		REGISTER_DRIVER(libretro);
+ #else
+ 		REGISTER_DRIVER(none);
+diff --git a/plugins/gpulib/gpu.c b/plugins/gpulib/gpu.c
+index 428ecf7..fdb4d19 100644
+--- a/plugins/gpulib/gpu.c
++++ b/plugins/gpulib/gpu.c
+@@ -375,6 +375,13 @@ long GPUshutdown(void)
+ 
+ void GPUwriteStatus(uint32_t data)
+ {
++#ifdef C2C_HOST_TRACE
++  {
++    extern FILE *c2c_trace_f;
++    if (c2c_trace_f)
++      fprintf(c2c_trace_f, "GP1 %08x\n", data);
++  }
++#endif
+   uint32_t cmd = data >> 24;
+   uint32_t fb_dirty = 1, frame;
+   int src_x, src_y, changed;
+@@ -839,6 +846,18 @@ static noinline int do_cmd_buffer(struct psx_gpu *gpu, uint32_t *data, int count
+   int cmd, pos;
+   uint32_t old_e3 = gpu->ex_regs[3];
+   int vram_dirty = 0;
++#ifdef C2C_HOST_TRACE
++  {
++    extern FILE *c2c_trace_f;
++    if (c2c_trace_f && !gpu->dma.h) {
++      int i;
++      fprintf(c2c_trace_f, "GP0 %d", count);
++      for (i = 0; i < count; i++)
++        fprintf(c2c_trace_f, " %08x", data[i]);
++      fprintf(c2c_trace_f, "\n");
++    }
++  }
++#endif
+ 
+   // process buffer
+   for (pos = 0; pos < count; )

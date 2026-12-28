@@ -1,0 +1,20 @@
+# syntax=docker/dockerfile:1.7
+#
+# nokia-sm64: the nokia-qt toolchain + a modern Python for the sm64ex asset
+# tools (extract_assets.py etc. need >= 3.6; Ubuntu 16.04 ships 3.5).
+#
+#   docker build -f docker/Dockerfile.sm64 -t nokia-sm64 .     (needs nokia-qt)
+#
+FROM nokia-qt
+ARG PY_VER=3.11.10
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        bsdmainutils libffi-dev libbz2-dev liblzma-dev libsqlite3-dev libreadline-dev pkg-config \
+    && rm -rf /var/lib/apt/lists/* \
+    && cd /tmp && wget -q https://www.python.org/ftp/python/$PY_VER/Python-$PY_VER.tgz \
+    && tar xzf Python-$PY_VER.tgz && cd Python-$PY_VER \
+    && ./configure --prefix=/opt/python3 --without-ensurepip >/dev/null \
+    && make -j"$(nproc)" >/dev/null && make install >/dev/null \
+    && cd / && rm -rf /tmp/Python-$PY_VER* \
+    && ln -sf /opt/python3/bin/python3 /usr/local/bin/python3
+# /usr/local/bin precedes /usr/bin, so `python3` and `#!/usr/bin/env python3` get 3.11.
+RUN python3 --version

@@ -1,0 +1,284 @@
+Changes to https://github.com/XProger/OpenLara.git for the Nokia E7.
+Base commit: 3b268ca4bf986c380f44a26ffd9218bf6d376249
+Made in 2026 by krisstakos; the files named below are modified versions.
+License of these changes: BSD-2-Clause
+
+diff --git a/src/fixed/common.h b/src/fixed/common.h
+index a7d39f1..e258af3 100644
+--- a/src/fixed/common.h
++++ b/src/fixed/common.h
+@@ -47,14 +47,27 @@
+ #elif defined(__GBA_WIN__)
+     #define USE_DIV_TABLE
+ 
+-    #define MODE4
+-    #define FRAME_WIDTH  240
+-    #define FRAME_HEIGHT 160
++    #ifdef __E7__
++        // Nokia E7 (Symbian^3): GBA data + mixer, GLES2 renderer (src/platform/e7/render_gl.cpp).
++        // FRAME_* is the virtual 16:9 layout space of the 2D UI; the GPU renders at native resolution.
++        #define FRAME_WIDTH  320
++        #define FRAME_HEIGHT 180
++        #define E7_FOCAL     190.0f   // ~80 deg horizontal FOV
++    #else
++        #define MODE4
++        #define FRAME_WIDTH  240
++        #define FRAME_HEIGHT 160
++    #endif
+ 
+     #define USE_FMT     (LVL_FMT_PKD)
+ 
+-    #define _CRT_SECURE_NO_WARNINGS
+-    #include <windows.h>
++    #ifdef __E7__
++        #include <stdlib.h>
++        #include <stdarg.h>
++    #else
++        #define _CRT_SECURE_NO_WARNINGS
++        #include <windows.h>
++    #endif
+ #elif defined(__GBA__)
+     #define USE_DIV_TABLE
+     #define ROM_READ
+@@ -318,6 +331,8 @@ X_INLINE int32 abs(int32 x) {
+     #define int2str(x,str) sprintf(str, "%d", x)
+ #elif defined(__TNS__)
+     #define int2str(x,str) __itoa(x, str, 10)
++#elif defined(__E7__)
++    #define int2str(x,str) sprintf(str, "%d", (int)(x))
+ #else
+     #define int2str(x,str) _itoa(x, str, 10)
+ #endif
+@@ -334,7 +349,7 @@ X_INLINE int32 abs(int32 x) {
+     #define EWRAM_CODE
+ #endif
+ 
+-#if defined(__WIN32__) || defined(__GBA_WIN__)
++#if (defined(__WIN32__) || defined(__GBA_WIN__)) && !defined(__E7__)
+     #define ASSERT(x) { if (!(x)) { DebugBreak(); } }
+     #define STATIC_ASSERT(x) typedef char static_assert_##__COUNTER__[(x) ? 1 : -1]
+ #else
+@@ -342,7 +357,9 @@ X_INLINE int32 abs(int32 x) {
+     #define STATIC_ASSERT(x)
+ #endif
+ 
+-#if defined(__GBA_WIN__)
++#if defined(__E7__)
++    // no CPU frame buffer: rendered by the GPU
++#elif defined(__GBA_WIN__)
+     extern uint16 fb[FRAME_WIDTH * FRAME_HEIGHT];
+ #elif defined(__GBA__)
+     extern uint32 fb;
+@@ -455,6 +472,12 @@ extern uint8* vramPtr;
+ #define MAX_DYN_SECTORS     (1024*3)
+ #define MAX_SAMPLES         180
+ 
++#ifdef __E7__
++// draw distance is a menu setting (render_gl.cpp, e7_set_view_dist)
++    extern int32 gViewDist;
++    #define VIEW_DIST gViewDist
++#endif
++
+ #ifndef VIEW_DIST
+     #define VIEW_DIST (1024 * 10)
+ #endif
+@@ -2150,7 +2173,16 @@ struct ADPCM4_STATE
+     int32 quant;
+ };
+ 
+-#if defined(GAPI_GL1)
++#if defined(__E7__)
++    // exact (float, VFP) projection, matches the GPU projection in render_gl.cpp
++    #define PERSPECTIVE_DZ(z) z
++
++    #define PERSPECTIVE(x, y, z) {\
++        float _k = E7_FOCAL / float((z) > 1 ? (z) : 1);\
++        x = int32(float(x) * _k);\
++        y = int32(float(y) * _k);\
++    }
++#elif defined(GAPI_GL1)
+     #define PERSPECTIVE_DZ(z) z
+ 
+     #define PERSPECTIVE(x, y, z) {\
+@@ -2807,7 +2839,7 @@ void matrixFrame_c(const void* pos, const void* angles);
+ void matrixFrameLerp(const void* pos, const void* anglesA, const void* anglesB, int32 delta, int32 rate);
+ void matrixSetView(const vec3i &pos, int32 angleX, int32 angleY);
+ 
+-#if defined(__GBA__) || defined(__GBA_WIN__)
++#if (defined(__GBA__) || defined(__GBA_WIN__)) && !defined(__E7__)
+ #define renderInit()
+ #define renderFree()
+ #define renderSwap()
+diff --git a/src/fixed/inventory.h b/src/fixed/inventory.h
+index 4689809..407ebbd 100644
+--- a/src/fixed/inventory.h
++++ b/src/fixed/inventory.h
+@@ -453,7 +453,9 @@ struct Inventory
+             case INV_PAGE_OPTIONS:
+             {
+                 ADD_SLOT(SLOT_PASSPORT);
++            #ifndef __E7__  // GBA pad options (Rumble, Swap A B); the E7 frontend menu has the key bindings
+                 ADD_SLOT(SLOT_CONTROLS);
++            #endif
+                 ADD_SLOT(SLOT_DETAIL);
+                 ADD_SLOT(SLOT_SOUND);
+                 if (page == INV_PAGE_TITLE)
+diff --git a/src/fixed/lara.h b/src/fixed/lara.h
+index 846ca62..70732d6 100644
+--- a/src/fixed/lara.h
++++ b/src/fixed/lara.h
+@@ -521,6 +521,24 @@ struct Lara : ItemObj
+         cinfo.enemyHit  = false;
+     }
+ 
++#ifdef __E7__
++    /* the touch stick steers in proportion (e7_set_turn): a small push turns
++       slowly, and Lara stops turning the moment the stick is centred or let go;
++       the stock turn ran at full speed for any push and kept going after the
++       release, so aiming her overshot and swung from side to side */
++    void e7_limitTurn(int32 fullSpeed)
++    {
++        extern int32 gE7Turn;
++        if (gE7Turn >= 256) return;         // keys: the stock turn
++        if (!(input & (IN_LEFT | IN_RIGHT))) {
++            turnSpeed = 0;
++        } else {
++            const int32 m = (fullSpeed * gE7Turn) >> 8;
++            turnSpeed = X_CLAMP(turnSpeed, -m, m);
++        }
++    }
++#endif
++
+     void s_rotate(int32 maxSpeed, int32 tilt)
+     {
+         tilt *= LARA_TILT_ACCEL;
+@@ -2862,6 +2880,11 @@ struct Lara : ItemObj
+         {
+             extraL->camera.lookAtItem = NULL;
+ 
++#ifdef __E7__
++            extern int32 gE7LookX, gE7LookY;
++            H.y += LARA_LOOK_TURN_SPEED * gE7LookX / 256;
++            H.x += LARA_LOOK_TURN_SPEED * gE7LookY / 256;
++#endif
+             if (input & IN_UP) {
+                 H.x -= LARA_LOOK_TURN_SPEED;
+             }
+@@ -3049,6 +3072,9 @@ struct Lara : ItemObj
+ 
+         angle.z = angleDec(angle.z, ANGLE(1));
+         turnSpeed = angleDec(turnSpeed, ANGLE(2));
++    #ifdef __E7__
++        e7_limitTurn(LARA_TURN_FAST);
++    #endif
+         angle.y += turnSpeed;
+     }
+ 
+@@ -3095,6 +3121,9 @@ struct Lara : ItemObj
+ 
+         angle.z = angleDec(angle.z, ANGLE(2));
+         turnSpeed = angleDec(turnSpeed, ANGLE(2));
++    #ifdef __E7__
++        e7_limitTurn(LARA_TURN_MED);
++    #endif
+         angle.y += turnSpeed;
+ 
+         angle.x = X_CLAMP(angle.x, ANGLE(-85), ANGLE(85));
+diff --git a/src/platform/gba/sound.cpp b/src/platform/gba/sound.cpp
+index bde5290..d3c9287 100644
+--- a/src/platform/gba/sound.cpp
++++ b/src/platform/gba/sound.cpp
+@@ -80,13 +80,75 @@ int32 sndPCM_c(int32 pos, int32 inc, int32 size, int32 volume, const uint8* data
+ }
+ #endif
+ 
++#ifdef __E7__
++// the tracks are ADPCM at the GBA output rate (one nibble per output sample);
++// the E7 mixes at 22050 Hz, so the decoded music is resampled (linear)
++#define MUSIC_FREQ  10512
++#define MUSIC_STEP  ((MUSIC_FREQ << 16) / SND_OUTPUT_FREQ)
++#endif
++
+ struct Music
+ {
+     const uint8*  data;
+     int32         size;
+     int32         pos;
+     ADPCM4_STATE  state;
++#ifdef __E7__
++    int8          dec[SND_SAMPLES + 2];   // decoded (encoded form) source samples
++    int32         decCount;
++    uint32        decPos;                 // 16.16 position in dec
++
++    void reset()
++    {
++        decCount = 0;
++        decPos = 0;
++    }
++
++    // decode more source samples, keeping the ones not consumed yet
++    bool refill()
++    {
++        int32 keep = decCount - int32(decPos >> 16);
++        if (keep < 0) keep = 0;
++        memmove(dec, dec + decCount - keep, keep);
++        decPos &= 0xFFFF;
++        decCount = keep;
++
++        int32 len = X_MIN(size - pos, (SND_SAMPLES - decCount) >> 1);
++        if (len <= 0)
++            return false;
++        sndADPCM4_fill(state, dec + decCount, data + pos, len);
++        pos += len;
++        decCount += len << 1;
++        return true;
++    }
+ 
++    void fill(int8* buffer)
++    {
++        for (int32 i = 0; i < SND_SAMPLES; i++)
++        {
++            int32 idx = int32(decPos >> 16);
++            if (idx + 1 >= decCount)
++            {
++                if (!refill())
++                {
++                    // end of track
++                    data = NULL;
++                    for (; i < SND_SAMPLES; i++) {
++                        buffer[i] = SND_ENCODE(0);
++                    }
++                    return;
++                }
++                idx = int32(decPos >> 16);
++                if (idx + 1 >= decCount) { i--; continue; }
++            }
++            int32 s0 = SND_DECODE((uint8)dec[idx]);
++            int32 s1 = SND_DECODE((uint8)dec[idx + 1]);
++            int32 f = decPos & 0xFFFF;
++            buffer[i] = SND_ENCODE(s0 + (((s1 - s0) * f) >> 16));
++            decPos += MUSIC_STEP;
++        }
++    }
++#else
+     void fill(int8* buffer)
+     {
+         int32 len = X_MIN(size - pos, SND_SAMPLES >> 1);
+@@ -101,6 +163,7 @@ struct Music
+             memset(buffer + (len << 1), 0, (SND_SAMPLES - (len << 1)) * sizeof(buffer[0]));
+         }
+     }
++#endif
+ };
+ 
+ struct Sample
+@@ -231,6 +294,9 @@ void sndPlayTrack(int32 track)
+     music.state.zM2   = 0;
+     music.state.tap   = 0;
+     music.state.quant = 0x0800;
++#ifdef __E7__
++    music.reset();
++#endif
+     music.data = (const uint8*)TRACKS_AD4 + info->offset;
+ }
+ 

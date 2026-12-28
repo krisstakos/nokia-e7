@@ -1,0 +1,34 @@
+Files, most significant first
+
+1. src/Map.cpp — tile loading blocks the UI thread.
+   - CTileDiskCache::LoadBitmapL decodes PNG/JPG synchronously (User::WaitForRequest), and it is called from inside the draw via AddToLoading. Every new tile row freezes the frame. Make it asynchronous, like the download path already is.
+   - DetermineFileFormat does up to three file-exists checks and runs twice per tile. Remember the format, or try opening directly.
+   - Downloads are strictly one at a tuld fill the screen much faster.
+   - ApplyNightFilter runs on the UI thread per tile.                                              50 decoded bitmaps (192 KB each) tures of the same tiles. Dropping thebitmap after upload frees about 9 MB, or allows a bigger cache.                               c/MapControl.cpp — frame pacing a
+   - Every drag event calls DrawNow synchronously. Mark the view dirty and render once per frame inso events cannot queue up behind
+   - CPeriodic at 33 ms: if the tick is 1/64 s this rounds to about 47 ms. A high-resolution timer (RTimer::HighRes) would fix it. V
+   - ChromeKey includes the compass needle angle, so each degree of rotation redraws both chrome bands in
+     software and re-uploads them. Draey each band separately.
+   - ChromeKey is computed twice per frame.
+   - UpdateNavProgress scans from the  the route on every GPS fix. Stop aftera bounded window.
+   - Every map frame also redraws the r on top.
+3. src/MapControlLayers.cpp — per-frame CPU work.
+   - CRouteLayer::DrawGlL re-projects (tan, cos, ln in doubles) and allocateson the heap. Project once when the route changes, then apply only the view transform per frame.
+     Simplify points closer than about
+   - Landmarks, search markers, route icons and the scale bar go through the window gc every frame.
+     Outlined text is drawn 9 times peaps, or move the markers to GL quads.
+   - CLandmarksLayer::DrawL runs a synchronous landmark database search inside the draw.
+   - The heading beam recomputes its tme.
+4. src/GlMapRenderer.cpp — GPU cost.
+   - Tile upload goes through GetScanL with glTexImage2D. Use direct dataaccess and glTexSubImage2D, and cap uploads at 1–2 per frame (the parent tile already covers the gap).
+   - The route is drawn in two blendedes with a highp branching shader. Onepass can do outline and fill.
+   - The accuracy ring is drawn as a f
+   - The overlay bands are full-width blended quads that are mostly transparent. Use tight rectangles.
+   - DrawTrianglesL allocates on every
+5. group/S60Maps.mmp and docker/scripts/build-s60maps.sh — build flags. I did not confirm what abld build
+   gcce urel uses; if it is the usual e double maths above is emulated. TryARM mode and VFP (ALWAYS_BUILD_AS_ARM, ARMFPU vfpv2). Logging is already compiled out of release builds.
+6. src/MapMath.cpp — double-precision only until item 3 caches theprojections.
+7. src/Routing.cpp — the route JSON isfull tree (hence the 32 MB heap). It isa one-off freeze per route, not a per-frame cost.
+8. src/Compass.cpp, src/ThemeControlleegligible; nothing worth changing.
+
+None of these changes alter visuals ore nearly all the visible stutter comesfrom; I would start with the asynchronous disk tile load and the cached route projection.

@@ -1,0 +1,12 @@
+title = "S60Maps"
+
+[[tree]]
+dest = "sources/s60-maps"
+changes = "upstream.patch"
+license = "GPL-3.0-only"
+files = "files"
+nested = ["modules/FileUtils", "modules/HTTPClient", "modules/Logger", "modules/Positioning", "modules/s-json"]
+exclude = ["tools/transit/osm-cache", "tools/transit/bulgaria.trn", "docs/images/e7"]
+[tree.sub."modules/HTTPClient"]
+changes = "HTTPClient.patch"
+license = "MIT"

@@ -1,0 +1,110 @@
+[submodule "games/sm64/sm64ex"]
+	path = games/sm64/sm64ex
+	url = https://github.com/sm64pc/sm64ex.git
+	shallow = true
+	ignore = dirty
+[submodule "sources/NFSIISE"]
+	path = sources/NFSIISE
+	url = https://github.com/zaps166/NFSIISE.git
+	shallow = true
+	ignore = dirty
+[submodule "sources/OpenLara"]
+	path = sources/OpenLara
+	url = https://github.com/XProger/OpenLara.git
+	shallow = true
+	ignore = dirty
+[submodule "sources/PaperBoat"]
+	path = sources/PaperBoat
+	url = https://github.com/HarbourMasters/PaperBoat.git
+	shallow = true
+	ignore = dirty
+[submodule "sources/Quake-III-Arena"]
+	path = sources/Quake-III-Arena
+	url = https://github.com/id-Software/Quake-III-Arena.git
+	shallow = true
+	ignore = dirty
+[submodule "sources/SMB-Vanilla"]
+	path = sources/SMB-Vanilla
+	url = https://github.com/nukep/SMB-Vanilla.git
+	shallow = true
+	ignore = dirty
+[submodule "sources/Shipwright"]
+	path = sources/Shipwright
+	url = https://github.com/HarbourMasters/Shipwright.git
+	shallow = true
+	ignore = dirty
+[submodule "sources/SpaghettiKart"]
+	path = sources/SpaghettiKart
+	url = https://github.com/HarbourMasters/SpaghettiKart.git
+	shallow = true
+	ignore = dirty
+[submodule "sources/c1"]
+	path = sources/c1
+	url = https://github.com/wurlyfox/c1.git
+	shallow = true
+	ignore = dirty
+[submodule "sources/c2c"]
+	path = sources/c2c
+	url = https://github.com/ughman/c2c.git
+	shallow = true
+	ignore = dirty
+[submodule "sources/goldeneye-pc-port"]
+	path = sources/goldeneye-pc-port
+	url = https://github.com/jkdansereau/goldeneye-pc-port.git
+	shallow = true
+	ignore = dirty
+[submodule "sources/hlsdk-portable"]
+	path = sources/hlsdk-portable
+	url = https://github.com/FWGS/hlsdk-portable.git
+	shallow = true
+	ignore = dirty
+[submodule "sources/quake2"]
+	path = sources/quake2
+	url = https://github.com/idsoftware/quake2.git
+	shallow = true
+	ignore = dirty
+[submodule "sources/s60-maps"]
+	path = sources/s60-maps
+	url = https://github.com/artem78/s60-maps.git
+	shallow = true
+	ignore = dirty
+[submodule "sources/xash3d-fwgs"]
+	path = sources/xash3d-fwgs
+	url = https://github.com/FWGS/xash3d-fwgs.git
+	shallow = true
+	ignore = dirty
+[submodule "third_party/bthid-s60"]
+	path = third_party/bthid-s60
+	url = https://github.com/Dante-Leoncini/bthid-s60.git
+	shallow = true
+	ignore = dirty
+[submodule "third_party/mbedtls"]
+	path = third_party/mbedtls
+	url = https://github.com/Mbed-TLS/mbedtls.git
+	shallow = true
+	ignore = dirty
+[submodule "third_party/moonlight-common-c"]
+	path = third_party/moonlight-common-c
+	url = https://github.com/moonlight-stream/moonlight-common-c.git
+	shallow = true
+	ignore = dirty
+[submodule "third_party/opus"]
+	path = third_party/opus
+	url = https://github.com/xiph/opus.git
+	shallow = true
+	ignore = dirty
+[submodule "third_party/pcsx_rearmed"]
+	path = third_party/pcsx_rearmed
+	url = https://github.com/notaz/pcsx_rearmed.git
+	shallow = true
+	ignore = dirty
+[submodule "third_party/quirc"]
+	path = third_party/quirc
+	url = https://github.com/dlbeer/quirc.git
+	shallow = true
+	ignore = dirty
+[submodule "third_party/spleen"]
+	path = third_party/spleen
+	url = https://github.com/fcambus/spleen.git
+	shallow = true
+	ignore = dirty

@@ -1,0 +1,6 @@
+# Test SSH servers for e7ssh: OpenSSH with a password user "demo"/"demo".
+FROM alpine:3.20
+RUN apk add --no-cache openssh htop vim tmux ncurses bash && ssh-keygen -A \
+ && adduser -D -s /bin/bash demo && echo demo:demo | chpasswd \
+ && sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+CMD ["/usr/sbin/sshd", "-D", "-e"]

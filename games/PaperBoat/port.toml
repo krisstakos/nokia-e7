@@ -1,0 +1,12 @@
+title = "Paper Mario"
+needs = "your own ROM"
+
+[[tree]]
+dest = "sources/PaperBoat"
+changes = "upstream.delta"
+license = "CC0-1.0 (only our own lines are stored)"
+files = "files"
+nested = ["external/libultraship", "external/torch"]
+[tree.sub."external/libultraship"]
+changes = "libultraship.patch"
+license = "MIT"

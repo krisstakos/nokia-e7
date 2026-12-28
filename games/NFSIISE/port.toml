@@ -1,0 +1,9 @@
+title = "Need For Speed II SE"
+needs = "gamedata/ and fedata/ from your own disc"
+
+[[tree]]
+dest = "sources/NFSIISE"
+changes = "upstream.patch"
+license = "MIT"
+files = "files"
+nested = ["src/Cpp"]

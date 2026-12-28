@@ -1,0 +1,28 @@
+# syntax=docker/dockerfile:1.7
+#
+# nokia-sm64prof: workload profiling for the E7 port.
+#   - arm-linux-gnueabi gcc: builds the game for ARMv6+VFP (same ISA as the E7)
+#     as a headless Linux binary
+#   - qemu-arm (linux-user) built with TCG plugins, + the plugin headers, so
+#     games/sm64/prof/e7insn.c can count instructions per frame section and
+#     simulate the ARM1136's L1 data cache
+#
+#   docker build -f docker/Dockerfile.sm64prof -t nokia-sm64prof .
+#
+FROM debian:trixie
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential python3 git make pkg-config ca-certificates wget xz-utils bsdmainutils \
+        gcc-arm-linux-gnueabi g++-arm-linux-gnueabi libc6-dev-armel-cross \
+        ninja-build python3-venv libglib2.0-dev libcapstone-dev flex bison \
+    && rm -rf /var/lib/apt/lists/*
+ARG QEMU_VER=9.2.2
+RUN cd /tmp && wget -q https://download.qemu.org/qemu-$QEMU_VER.tar.xz \
+    && tar xJf qemu-$QEMU_VER.tar.xz && cd qemu-$QEMU_VER \
+    && ./configure --prefix=/opt/qemu --target-list=arm-linux-user --enable-plugins \
+         --enable-capstone --disable-docs --disable-werror >/dev/null \
+    && make -j"$(nproc)" >/dev/null && make install >/dev/null \
+    && mkdir -p /opt/qemu/include && cp include/qemu/qemu-plugin.h /opt/qemu/include/ \
+    && cd / && rm -rf /tmp/qemu-$QEMU_VER*
+ENV PATH=/opt/qemu/bin:$PATH
+RUN qemu-arm --version && qemu-arm -cpu help | grep -q arm1136

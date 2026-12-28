@@ -1,0 +1,20 @@
+<RCC><qresource prefix="/">
+  <file>qml/main.qml</file>
+  <file>qml/HomePreview.qml</file>
+  <file>qml/Series.qml</file>
+  <file>qml/Spinner.qml</file>
+  <file>qml/StockDetail.qml</file>
+  <file>qml/StockRow.qml</file>
+  <file>qml/StocksWidget.qml</file>
+  <file>qml/stocks.js</file>
+  <file alias="market-ca.pem">../torrent/certs/cacert.pem</file>
+  <file>qml/store.js</file>
+  <file>icons/back.svg</file>
+  <file>icons/close.svg</file>
+  <file>icons/plus.svg</file>
+  <file>icons/refresh.svg</file>
+  <file>icons/search.svg</file>
+  <file>icons/top.svg</file>
+  <file>icons/trash.svg</file>
+  <file>icons/widget.svg</file>
+</qresource></RCC>

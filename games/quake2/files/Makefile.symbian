@@ -1,0 +1,81 @@
+# Cross-compile Quake II to libquake2.a for the Nokia E7 (Symbian^3, ARMv6 + VFPv2).
+# Invoked from the nokia-e7 workspace: `make q2-lib`. The Qt frontend (quake2.pro
+# + qt/main.cpp) links the archive and owns main().
+#
+# The game DLL and the software renderer are normally separate libraries and
+# both carry their own copies of q_shared.c, Com_Printf, Sys_Error and so on.
+# They are linked here as two relocatable objects whose symbols are then made
+# local, except the one entry point each (GetGameAPI / GetRefAPI + SWimp deps),
+# so nothing collides with the engine.
+SYMBIAN_EPOC32 ?= /opt/symbian/sdk/epoc32
+SYMBIAN_GCC    ?= /opt/symbian/gcc
+OUT            ?= build-symbian
+CROSS := $(SYMBIAN_GCC)/bin/arm-none-symbianelf-
+CC := $(CROSS)gcc
+LD := $(CROSS)ld
+AR := $(CROSS)ar
+OBJCOPY := $(CROSS)objcopy
+
+CFLAGS := -std=gnu89 -fcommon -fgnu89-inline -O2 -nostdinc -fno-strict-aliasing \
+  -march=armv6 -mfpu=vfp -mfloat-abi=softfp -marm -mthumb-interwork -fsigned-char \
+  -include /opt/symbian/qt/mkspecs/common/symbian/symbianincludes.h \
+  --include=$(SYMBIAN_EPOC32)/include/gcce/gcce.h \
+  -D__SYMBIAN32__ -D__GCCE__ -D__EPOC32__ -D__MARM__ -D__EABI__ \
+  -D__MARM_ARMV5__ -D__MARM_INTERWORK__ -D__EXE__ \
+  -I$(SYMBIAN_EPOC32)/include/stdapis -I$(SYMBIAN_EPOC32)/include -I$(SYMBIAN_EPOC32)/include/variant \
+  -I$(SYMBIAN_GCC)/lib/gcc/arm-none-symbianelf/14.2.0/include \
+  -Did386=0 -DE7 -w $(EXTRA)
+
+ENGINE_SRC := client/cl_cin.c client/cl_ents.c client/cl_fx.c client/cl_input.c client/cl_inv.c \
+  client/cl_main.c client/cl_newfx.c client/cl_parse.c client/cl_pred.c client/cl_tent.c \
+  client/cl_scrn.c client/cl_view.c client/console.c client/keys.c client/menu.c \
+  client/snd_dma.c client/snd_mem.c client/snd_mix.c client/qmenu.c game/m_flash.c \
+  qcommon/cmd.c qcommon/cmodel.c qcommon/common.c qcommon/crc.c qcommon/cvar.c qcommon/files.c \
+  qcommon/md4.c qcommon/net_chan.c qcommon/pmove.c game/q_shared.c \
+  server/sv_ccmds.c server/sv_ents.c server/sv_game.c server/sv_init.c server/sv_main.c \
+  server/sv_send.c server/sv_user.c server/sv_world.c \
+  e7/sys_e7.c e7/vid_e7.c e7/snd_e7.c e7/in_e7.c e7/net_e7.c null/cd_null.c
+
+GAME_SRC := $(wildcard game/*.c)
+REF_SRC  := $(filter-out ref_soft/r_polysa%,$(wildcard ref_soft/*.c)) game/q_shared.c e7/swimp_e7.c
+
+REFGL_SRC := $(wildcard ref_gl/*.c) game/q_shared.c e7/qgl_e7.c e7/glimp_e7.c
+
+obj = $(patsubst %.c,$(OUT)/$(1)/%.o,$(2))
+ENGINE_OBJ := $(call obj,eng,$(ENGINE_SRC))
+GAME_OBJ   := $(call obj,game,$(GAME_SRC))
+REF_OBJ    := $(call obj,ref,$(REF_SRC))
+REFGL_OBJ  := $(call obj,refgl,$(REFGL_SRC))
+
+$(OUT)/libquake2.a: $(ENGINE_OBJ) $(OUT)/game.o $(OUT)/ref.o $(OUT)/refgl.o
+	rm -f $@ && $(AR) rcs $@ $^
+
+# game: only GetGameAPI stays visible
+$(OUT)/game.o: $(GAME_OBJ)
+	$(LD) -r -o $(OUT)/game.raw.o $^
+	$(OBJCOPY) --keep-global-symbol=GetGameAPI $(OUT)/game.raw.o $@
+
+# refresh: GetRefAPI stays visible; engine symbols it needs (none: it only uses
+# the import table) and libc stay undefined
+$(OUT)/ref.o: $(REF_OBJ)
+	$(LD) -r -o $(OUT)/ref.raw.o $^
+	$(OBJCOPY) --redefine-sym GetRefAPI=GetRefAPI_soft --keep-global-symbol=GetRefAPI_soft $(OUT)/ref.raw.o $@
+
+# GPU refresh (ref_gl on a GLES2 fixed-function shim)
+$(OUT)/refgl.o: $(REFGL_OBJ)
+	$(LD) -r -o $(OUT)/refgl.raw.o $^
+	$(OBJCOPY) --redefine-sym GetRefAPI=GetRefAPI_gl --keep-global-symbol=GetRefAPI_gl $(OUT)/refgl.raw.o $@
+
+$(OUT)/refgl/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -Ie7/compat -I$(SYMBIAN_EPOC32)/include/GLES2 -c $< -o $@
+
+$(OUT)/eng/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(OUT)/game/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(OUT)/ref/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@

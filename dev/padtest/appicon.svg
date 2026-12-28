@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Pad Test: gamepad with a Bluetooth rune (original artwork) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="88" height="88" viewBox="0 0 88 88">
+  <rect x="2" y="2" width="84" height="84" rx="18" fill="#1f6f78"/>
+  <path d="M14 40 Q14 32 24 32 H64 Q74 32 74 40 L78 64 Q80 74 70 72 L60 62 H28 L18 72 Q8 74 10 64 Z" fill="#eef4f4"/>
+  <rect x="22" y="44" width="5" height="15" rx="1" fill="#1f6f78"/>
+  <rect x="17" y="49" width="15" height="5" rx="1" fill="#1f6f78"/>
+  <circle cx="62" cy="46" r="4" fill="#f2a33a"/>
+  <circle cx="55" cy="54" r="4" fill="#3fbf6a"/>
+  <path d="M37 13 L51 25 L44 31 V7 L51 13 L37 25" fill="none" stroke="#eef4f4" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

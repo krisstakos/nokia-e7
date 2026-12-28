@@ -1,0 +1,17 @@
+diff --git a/src/emu/services/src/socket/socket.cpp b/src/emu/services/src/socket/socket.cpp
+index c84c2b1..94178d4 100644
+--- a/src/emu/services/src/socket/socket.cpp
++++ b/src/emu/services/src/socket/socket.cpp
+@@ -818,6 +818,12 @@ namespace eka2l1::epoc::socket {
+                     send(ctx, false, true);
+                     return;
+ 
++                // SendTo with a length package (Open C's sendto()): same layout as
++                // the no-length form, plus the sent length written back.
++                case socket_reform_so_send_to:
++                    send(ctx, true, true);
++                    return;
++
+                 case socket_reform_so_recv_from:
+                     recv(ctx, true, true, true);
+                     return;

@@ -1,0 +1,16 @@
+title = "Crash Bandicoot 2"
+needs = "your own PAL disc image (SCES-00967)"
+
+[[tree]]
+dest = "sources/c2c"
+changes = "upstream.delta"
+license = "only our own lines are stored; the original has no licence (see LICENSING.md)"
+files = "files"
+exclude = ["disc", "e7/ext"]
+[tree.links]
+"e7/ext/rearmed" = "../../../../third_party/pcsx_rearmed"
+
+[[tree]]
+dest = "third_party/pcsx_rearmed"
+changes = "pcsx_rearmed.patch"
+license = "GPL-2.0-or-later"

@@ -1,0 +1,5 @@
+# byte for byte, whatever the platform: these are compared with checksums
+*.patch -text
+*.delta -text
+games/*/files/** -text
+apps/s60-maps/files/** -text

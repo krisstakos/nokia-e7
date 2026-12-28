@@ -1,0 +1,12 @@
+# sm64ex is its own git clone; our changes live on its "e7" branch and are
+# exported to sm64ex-e7.patch (git -C sm64ex diff nightly e7 > sm64ex-e7.patch)
+/sm64ex/
+
+# your ROM, anything extracted from it, and builds containing it stay local
+*.z64
+*.n64
+*.v64
+*.sis
+*.sisx
+build/
+__pycache__/

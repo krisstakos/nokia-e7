@@ -1,0 +1,9 @@
+<RCC><qresource prefix="/">
+  <file>qml/HomePreview.qml</file>
+  <file>qml/main.qml</file>
+  <file>qml/PillButton.qml</file>
+  <file>qml/PowerIcon.qml</file>
+  <file>qml/TorchWidget.qml</file>
+  <file>icons/flashlight-off.svg</file>
+  <file>icons/flashlight-on.svg</file>
+</qresource></RCC>

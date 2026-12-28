@@ -1,0 +1,44 @@
+// Dialogs of the wipe rows in Settings (SecUiStyleGsSelect), in ROFS1 as z:\resource\secuistyle.rsc.
+NAME SUIS
+#include <eikon.rh>
+#include <avkon.rh>
+#include <avkon.hrh>
+#include <avkon.rsg>
+
+RESOURCE RSS_SIGNATURE { }
+
+// The remote wipe message, typed like a password. The prompt is set in the code.
+RESOURCE DIALOG r_suis_secret
+    {
+    flags = EGeneralQueryFlags;
+    buttons = R_AVKON_SOFTKEYS_OK_CANCEL;
+    items =
+        {
+        DLG_LINE
+            {
+            type = EAknCtQuery;
+            id = EGeneralQuery;
+            control = AVKON_DATA_QUERY
+                {
+                layout = ECodeLayout;
+                label = "";
+                control = SECRETED { num_letters = 20; };
+                };
+            }
+        };
+    }
+
+RESOURCE AVKON_SETTING_PAGE r_suis_limit
+    {
+    label = "Wrong code limit";
+    softkey_resource = R_AVKON_SOFTKEYS_OK_CANCEL;
+    type = EAknSetListBox;
+    editor_resource_id = r_suis_limit_list;
+    }
+
+RESOURCE LISTBOX r_suis_limit_list
+    {
+    flags = EAknListBoxMultipleSelection;   // as in the stock pages: draws the mark
+    height = 5;
+    width = 10;
+    }

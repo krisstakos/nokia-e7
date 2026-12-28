@@ -1,0 +1,76 @@
+diff --git a/src/emu/services/src/context.cpp b/src/emu/services/src/context.cpp
+index 7b8feff..318e868 100644
+--- a/src/emu/services/src/context.cpp
++++ b/src/emu/services/src/context.cpp
+@@ -285,8 +285,10 @@ namespace eka2l1 {
+             const bool is_eka1 = sys->get_kernel_system()->is_eka1();
+ 
+             if (!is_eka1) {
+-                if ((static_cast<int>(arg_type) & static_cast<int>(ipc_arg_type::unspecified))
+-                    || (static_cast<int>(arg_type) & static_cast<int>(ipc_arg_type::handle))) {
++                // handle (1) shares its bit with flag_16b (1): only a slot without
++                // flag_des is a plain value/handle. The old test sized every 16-bit
++                // descriptor as 4 bytes (e.g. RConnection::GetDesSetting -> KErrOverflow).
++                if (!(static_cast<int>(arg_type) & static_cast<int>(ipc_arg_type::flag_des))) {
+                     return 4;
+                 }
+             }
+@@ -315,8 +317,10 @@ namespace eka2l1 {
+             const bool is_eka1 = sys->get_kernel_system()->is_eka1();
+ 
+             if (!is_eka1) {
+-                if ((static_cast<int>(arg_type) & static_cast<int>(ipc_arg_type::unspecified))
+-                    || (static_cast<int>(arg_type) & static_cast<int>(ipc_arg_type::handle))) {
++                // handle (1) shares its bit with flag_16b (1): only a slot without
++                // flag_des is a plain value/handle. The old test sized every 16-bit
++                // descriptor as 4 bytes (e.g. RConnection::GetDesSetting -> KErrOverflow).
++                if (!(static_cast<int>(arg_type) & static_cast<int>(ipc_arg_type::flag_des))) {
+                     return 4;
+                 }
+             }
+diff --git a/src/emu/services/src/socket/connection.cpp b/src/emu/services/src/socket/connection.cpp
+index 1dd27a6..ed77445 100644
+--- a/src/emu/services/src/socket/connection.cpp
++++ b/src/emu/services/src/socket/connection.cpp
+@@ -24,6 +24,7 @@
+ #include <services/centralrepo/centralrepo.h>
+ 
+ #include <common/log.h>
++#include <common/cvt.h>
+ #include <utils/err.h>
+ #include <system/epoc.h>
+ #include <algorithm>
+@@ -357,7 +358,25 @@ namespace eka2l1::epoc::socket {
+         } else if (name == u"IAP\\Id" || name == u"IAP\\IAPNetwork") {
+             const auto value = name == u"IAP\\Id" ? state->info.iap_id : state->info.network_id;
+             ctx->complete(ctx->write_data_to_descriptor_argument(1, value) ? epoc::error_none : epoc::error_argument);
++        } else if (name == u"IAP\\IAPService") {
++            // Symbian's HTTP stack asks for the IAP's service record to look up its
++            // proxy settings; failing here aborted every RHTTPSession transaction
++            // (EUnrecoverableError) before a socket was opened. Read it from CommsDat.
++            std::uint32_t value = 1;
++            auto *cenrep = reinterpret_cast<central_repo_server *>(ctx->sys->get_kernel_system()
++                ->get_by_name<service::server>(CENTRAL_REPO_SERVER_NAME));
++            auto *repo = cenrep ? cenrep->load_repo_with_lookup(ctx->sys->get_io_system(),
++                ctx->sys->get_device_manager(), 0xCCCCCC00) : nullptr;
++            if (repo) {
++                repo->access_count--;
++                const auto *entry = repo->find_entry(0x02840000 | (state->info.iap_id << 8));
++                if (entry && entry->data.etype == central_repo_entry_type::integer) {
++                    value = static_cast<std::uint32_t>(entry->data.intd);
++                }
++            }
++            ctx->complete(ctx->write_data_to_descriptor_argument(1, value) ? epoc::error_none : epoc::error_argument);
+         } else {
++            LOG_WARN(SERVICE_ESOCK, "RConnection::GetIntSetting({}) not supported", common::ucs2_to_utf8(name.value_or(u"?")));
+             ctx->complete(epoc::error_not_found);
+         }
+     }
+@@ -386,6 +405,7 @@ namespace eka2l1::epoc::socket {
+         }
+         const auto *entry = repo ? repo->find_entry(field | (state->info.iap_id << 8)) : nullptr;
+         if (!entry || entry->data.etype != central_repo_entry_type::string) {
++            LOG_WARN(SERVICE_ESOCK, "RConnection::GetDesSetting({}) not found", common::ucs2_to_utf8(name.value_or(u"?")));
+             ctx->complete(epoc::error_not_found);
+             return;
+         }

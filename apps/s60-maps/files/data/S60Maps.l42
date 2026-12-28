@@ -1,0 +1,215 @@
+/*
+========================================================================
+ Name        : S60Maps.l42
+ Author      : artem78
+ Copyright   :
+ Description :
+========================================================================
+*/
+// localized strings for language: Bulgarian (42)
+CHARACTER_SET UTF8
+
+#define qtn_find_me "Следвай ме"
+#define qtn_about "Относно"
+#define qtn_exit "Изход"
+#define qtn_tile_providers_title "Слой на картата"
+#define qtn_service_title "Поддръжка"
+#define qtn_tiles_cache_stats "Статистика на кеша"
+#define qtn_reset_tiles_cache "Изчистване на кеша"
+#define qtn_confirm_reset_tiles_cache_dialog_text "Целият кеш с карти ще бъде изтрит. Сигурни ли сте?"
+#define qtn_about_dialog_title "Относно"
+#define qtn_about_dialog_text "S60Maps версия %S\nКомпилирана: %S\nGit: %S\nАвтор: %S\nУебсайт: %S\nБлагодарности: %S и други"
+#define qtn_confirm_exit_dialog_text "Наистина ли искате да излезете?"
+#define qtn_done "Готово!"
+#define qtn_stats_line "%S: %d файла, %S"
+#define qtn_stats_total "Общо: %d файла, %S"
+
+// Added in version 1.4.0:
+
+#define qtn_positioning_unavailable "Местоположението не е достъпно!"
+#define qtn_wait "Моля, изчакайте..."
+#define qtn_meters_unit_short "м"
+#define qtn_kilometers_unit_short "км"
+
+// Added in version 1.5.0:
+
+#define qtn_landmarks "Ориентири"
+#define qtn_display "Показване"
+#define qtn_create "Създаване"
+#define qtn_rename "Преименуване"
+#define qtn_delete "Изтриване"
+#define qtn_confirm_landmark_deletion "Изтриване на ориентира „%S“?"
+
+// Added in version 1.6:
+
+#define qtn_goto "Отиди до..."
+#define qtn_landmark "Ориентир"
+#define qtn_coordinate "Координати"
+#define qtn_latitude "Ширина"
+#define qtn_longitude "Дължина"
+
+// Added in version 1.7:
+
+#define qtn_settings "Настройки"
+#define qtn_language "Език"
+
+// Added in version 1.8:
+
+#define qtn_reload_visible_area "Презареждане на видимата част"
+#define qtn_show "Показване"
+#define qtn_hide "Скриване"
+#define qtn_signal_indicator "Индикатор за GPS сигнал"
+#define qtn_scale_bar "Мащабна линия"
+
+// Added in version 1.10:
+
+#define qtn_signal_indicator_type "Вид индикатор за сигнал"
+#define qtn_signal_indicator_general_type "Общ"
+#define qtn_signal_indicator_per_satellite_type "По спътници"
+
+// Added in version 1.12
+
+#define qtn_use_https_proxy "HTTPS прокси"
+#define qtn_enabled "Включено"
+#define qtn_disabled "Изключено"
+#define qtn_https_proxy_url "Адрес на HTTPS прокси"
+#define qtn_use_disk_cache "Кеширане на картите"
+
+// Added in version 1.13
+
+#define qtn_search "Търсене"
+#define qtn_search_results "Резултати от търсенето"
+
+// Added in version 1.14
+
+#define qtn_data_licences "Лицензи на данните"
+#define qtn_layer_fmt "Слой „%S“"
+#define qtn_search_api "API за търсене"
+#define qtn_osm_contributors "сътрудниците на OpenStreetMap"
+#define qtn_map_data "картни данни"
+#define qtn_map_style "стил на картата"
+#define qtn_positioning "Местоположение"
+
+// Added in version 1.15
+
+#define qtn_no_results "Няма резултати!"
+
+// Added in version 1.16
+
+#define qtn_create_landmark_dlg_title "Нов ориентир"
+#define qtn_edit_landmark_dlg_title "Преименуване на ориентир"
+#define qtn_search_failed_fmt "Търсенето не успя! (%S)"
+#define qtn_traffic_counter "Брояч на трафика"
+#define qtn_traffic_counter_dlg_msg_fmt "Тази сесия:\n   получени %S\n   изпратени %S\n\nОбщо:\n   получени %S\n   изпратени %S"
+
+// Added in version 1.17
+
+#define qtn_clear_search_results "Изчистване на резултатите"
+
+// Added in version 1.20
+
+#define qtn_controls "Управление"
+#define qtn_controls_dlg_text "Клавиши:\n  Местене — стрелки или 2/4/6/8\n  Приближаване — звук + или 3\n  Отдалечаване — звук − или 1\n  Създаване/преименуване на ориентир — 5\n  Изтриване на ориентир — C (Изчисти)\n  Търсене — 0\n\nСензорен екран:\n  Местене — докоснете края на екрана\n  Отдалечаване/приближаване — плъзнете наляво/надясно\n  Показване/скриване на бутоните — плъзнете нагоре/надолу"
+
+// Added in version 1.21
+
+#define qtn_help "Помощ"
+#define qtn_check_for_updates "Проверка за нова версия"
+#define qtn_no_updates "Няма нова версия."
+#define qtn_update_check_failed "Проверката за нова версия не успя!"
+#define qtn_update_check_success_msg "Има нова версия %S от %S! Текущата е %S."
+#define qtn_download_confirmation "Изтегляне?"
+
+// Added in version 1.24
+
+#define qtn_route "Маршрут"
+#define qtn_from "От"
+#define qtn_to "До"
+#define qtn_clear "Изчистване"
+#define qtn_routing_failed "Не е намерен маршрут!"
+
+// Added in version 1.25
+
+#define qtn_routing_api "API за маршрути"
+#define qtn_route_profile "Начин на придвижване"
+#define qtn_route_profile_car "С кола"
+#define qtn_route_profile_bicycle "С колело"
+#define qtn_route_profile_foot "Пеша"
+#define qtn_route_profile_transit "С градски транспорт"
+#define qtn_details "Подробности"
+#define qtn_route_details_fmt "Разстояние: %S\nВреме: %S"
+#define qtn_less_than_a_minute "< 1 мин"
+
+// e7 branch
+#define qtn_touch_mode "Управление с пръст"
+#define qtn_touch_mode_drag "Влачене на картата"
+#define qtn_touch_mode_classic "Докосване на краищата"
+#define qtn_zoom_buttons "Бутони за мащаб"
+#define qtn_speed_limit "Знак за ограничение"
+#define qtn_speedometer "Скоростомер"
+#define qtn_speed_limit_dir "Папка с ограниченията"
+#define qtn_transit_stops "Спирки на транспорта"
+#define qtn_transit_dir "Папка с разписанията"
+#define qtn_thunderforest_key "API ключ за Thunderforest"
+#define qtn_net_location "Местоположение по Wi-Fi и клетки"
+#define qtn_theme "Тема"
+#define qtn_ors_api_key "API ключ за маршрути"
+#define qtn_not_set "Не е зададен"
+#define qtn_thunderforest_key_missing "Картите Transport и OpenCycleMap изискват безплатен API ключ от Thunderforest (thunderforest.com). Въведете го в Настройки > API ключ за Thunderforest."
+#define qtn_ors_key_missing "Упътванията изискват безплатен API ключ от openrouteservice.org. Въведете го в Настройки > API ключ за маршрути."
+#define qtn_theme_auto "Автоматично (ден/нощ)"
+#define qtn_theme_light "Светла"
+#define qtn_theme_dark "Тъмна"
+#define qtn_search_here "Търсене тук"
+#define qtn_directions "Упътване"
+#define qtn_finding_route "Търсене на маршрут..."
+#define qtn_tab_saved "Запазени"
+#define qtn_tab_more "Още"
+
+// e7 branch: map screen texts
+#define qtn_ui_your_location "Вашето местоположение"
+#define qtn_ui_map_center "Центърът на картата"
+#define qtn_ui_drive "Кола"
+#define qtn_ui_bike "Колело"
+#define qtn_ui_walk "Пеша"
+#define qtn_ui_transit "Транспорт"
+#define qtn_ui_finding_route "Търсене на най-добрия маршрут..."
+#define qtn_ui_no_route "Не е намерен маршрут"
+#define qtn_ui_start "Старт"
+#define qtn_ui_arrive_at_fmt "Пристигане в %S"
+#define qtn_ui_arrived "Пристигнахте"
+#define qtn_ui_head_to "Тръгнете към целта"
+#define qtn_ui_off_route "Извън маршрута, търси се нов..."
+#define qtn_ui_bus "Автобус"
+#define qtn_ui_trolleybus "Тролейбус"
+#define qtn_ui_tram "Трамвай"
+#define qtn_ui_metro "Метро"
+#define qtn_ui_train "Влак"
+#define qtn_ui_timetable_old "Разписанието е остаряло"
+#define qtn_ui_live "На живо"
+#define qtn_ui_no_timetable "Няма разписание за тази спирка"
+#define qtn_ui_no_departures "Няма тръгвания в следващите 2 часа"
+#define qtn_ui_now "Сега"
+#define qtn_ui_min " мин"
+#define qtn_ui_from_fmt "%S от %S"
+#define qtn_ui_min_fmt "%d мин"
+#define qtn_ui_hr_min_fmt "%d ч %d мин"
+#define qtn_ui_metres_fmt "%d м"
+#define qtn_ui_km_fmt "%d,%d км"
+#define qtn_ui_searching "Търсене..."
+#define qtn_ui_ride_one_fmt "%S в %S до %S (1 спирка)"
+#define qtn_ui_ride_many_fmt "%S в %S до %S (%d спирки)"
+#define qtn_ui_walk_to_fmt "Пеша %S до %S"
+#define qtn_ui_walk_dest_fmt "Пеша %S до целта"
+#define qtn_ui_arrive_dest "Пристигане в целта"
+#define qtn_ui_kmh "км/ч"
+#define qtn_ui_calibrate_compass "Компас: движете телефона като осмица"
+#define qtn_ui_dropped_pin "Поставена карфица"
+#define qtn_ui_save "Запази"
+#define qtn_offline_download "Изтегляне на района офлайн"
+#define qtn_ui_offline_level_fmt "Мащаб %d: %d плочки, ~%d MB"
+#define qtn_ui_offline_progress_fmt "Изтегляне на картата %d / %d"
+#define qtn_ui_offline_done_fmt "Картата е изтеглена: %d плочки, %d неуспешни"
+#define qtn_ui_offline_too_big "Районът е твърде голям: първо приближете"
+#define qtn_ui_offline_failed "Изтеглянето спря: няма връзка"
+#define qtn_ui_offline_stop "Спиране на изтеглянето"
