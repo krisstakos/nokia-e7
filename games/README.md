@@ -18,6 +18,7 @@ your own ROM: some of them have the game's graphics and sound inside.
 | Quake III Arena | [`Quake-III-Arena`](Quake-III-Arena/files/README.E7.md) | [Quake III Arena](https://github.com/id-Software/Quake-III-Arena) | `make q3` | `baseq3/pak0.pk3` | runs, not measured |
 | Need For Speed II SE | [`NFSIISE`](NFSIISE/files/README.E7.md) | [NFSIISE](https://github.com/zaps166/NFSIISE) | `make nfs2se` | `gamedata/`, `fedata/` | 14–20 in a race |
 | Tomb Raider | [`OpenLara`](OpenLara/files/src/platform/e7/README.md) | [OpenLara](https://github.com/XProger/OpenLara) | `make openlara` | level files | runs, not measured |
+| Disney's Tarzan (N64) | [`tarzan`](tarzan/README.md) | the cartridge's own program, recompiled to C with the symbols of [tarzan-n64-decomp](https://github.com/RetroReversing/tarzan-n64-decomp) | `make tarzan` | ROM (at build time and on the phone) | 29 in the first level, 24 with edge smoothing (1.0.0) |
 | Bounce Boing Voyage | [`bounce`](bounce/README.md) | the N-Gage program itself, made relocatable | `make bounce` | the game's exe, library and data | 55–60 |
 | Bounce Endless | [`bounce-endless`](bounce-endless/README.md) | the same, with an endless level | `make bounce-endless` | the same | 49–55 |
 
