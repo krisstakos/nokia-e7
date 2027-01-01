@@ -9,7 +9,7 @@
 #   make sis APP=hello   any app or game with a .pro -> out/<name>.sis (self-signed)
 #   make fetch APP=quake2   check out a port's submodules and apply our changes (builds do it too)
 #   make q2 | q3 | openlara | halflife | nfs2se | goldeneye | sm64 | smb | spaghettikart
-#        | paperboat | shipwright | c1 | c2c | bounce | bounce-endless
+#        | paperboat | shipwright | c1 | c2c | bounce | bounce-endless | tarzan
 #   make s60maps | moonlight | torrent | secuistyle
 #   make shell           a shell inside the toolchain image
 # help: Run it on the PC
@@ -442,3 +442,19 @@ smb: smb-lib
 
 smb-clean:
 	rm -rf build/smb-e7 build/smb
+
+# ---- Disney's Tarzan (N64, recompiled) ---------------------------------------
+# tarzan-gen turns your own ROM into C with the symbol list of the public decomp:
+#   make tarzan-gen TARZAN_ROM=/path/tarzan.z64 TARZAN_SYMS=/path/tarzan-n64-decomp/build.json
+# Keep the result (build/tarzan/gen) and the .sis to yourself, like the ROM.
+.PHONY: tarzan-gen tarzan-lib tarzan
+tarzan-gen:
+	python3 games/tarzan/tools/recomp.py "$(TARZAN_ROM)" "$(TARZAN_SYMS)" build/tarzan/gen
+
+tarzan-lib:
+	@test -f build/tarzan/gen/rc_table.c || { echo "run make tarzan-gen first (see games/tarzan/README.md)"; exit 1; }
+	$(CXX_RUN) sh -c 'make -f /work/games/tarzan/Makefile.symbian -j$$(nproc) all'
+
+tarzan: tarzan-lib
+	rm -f build/tarzan/main.o    # it holds the version from tarzan.pro
+	$(MAKE) sis APP=tarzan IMAGE=nokia-cxx

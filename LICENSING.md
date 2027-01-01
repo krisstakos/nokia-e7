@@ -18,6 +18,7 @@ Two rules keep this repository clean:
 | `games/halflife/` | our files and the engine patch: GPL-3.0-or-later. `mainui.patch`: GPL-2.0-or-later, some files GPL-3.0-or-later. `freevgui.patch`: BSD-3-Clause. `library_suffix.patch` and `hlsdk-portable.patch` (one build header): Unlicense |
 | `games/smb/` | GPL-3.0, like the original |
 | `games/OpenLara/` | BSD-2-Clause, like the original |
+| `games/tarzan/rt/musyx.c`, `musyx_lut.h` | GPL-2.0-or-later, derived from [mupen64plus-rsp-hle](https://github.com/mupen64plus/mupen64plus-rsp-hle), © Bobby Smiles. The rest of `games/tarzan/` is ours (MIT) |
 | `games/NFSIISE/` | MIT, like the original wrapper |
 | `games/c2c/pcsx_rearmed.patch` | GPL-2.0-or-later |
 | `libultraship.patch` (in three games) | MIT, like the original |

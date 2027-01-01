@@ -40,6 +40,10 @@ Measured on a real E7 (RM-626, Belle) while building these apps. Emulators and t
 - `glReadPixels` every frame costs more than it looks. Do it every few frames.
 - A drawing thread that died looks like a GPU hang. Log `RThread::ExitType` before blaming the GPU.
 
+## Clock
+
+- `QElapsedTimer::elapsed()` can return garbage in its upper 32 bits (4295001624 for 34328 ms, seen in the emulator). Cast it to `int` before you compare.
+
 ## Keyboard
 
 - `QKeyEvent::key()` returns the **Fn-layer** character for many keys. Use `nativeScanCode()`; `common/e7input` does.

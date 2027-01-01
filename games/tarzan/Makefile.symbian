@@ -1,0 +1,16 @@
+# The recompiled game and its runtime for the E7, in one library.
+# Run inside nokia-cxx from the nokia-e7 root: `make tarzan-lib`.
+include /opt/symbian/cxx/symbian-cxx.mk
+A   := /work/games/tarzan
+OUT ?= /work/build/tarzan
+GEN := $(OUT)/gen
+O   := $(OUT)/e7
+FL  := -std=gnu11 -O2 -march=armv6 -mtune=arm1136j-s -marm -mfpu=vfp -mfloat-abi=softfp -fno-strict-aliasing -fwrapv -fomit-frame-pointer -I$(A)/rt
+OBJ := $(patsubst $(GEN)/%.c,$(O)/%.o,$(wildcard $(GEN)/rc_*.c)) $(patsubst $(A)/rt/%.c,$(O)/%.o,$(wildcard $(A)/rt/*.c))
+all: $(O)/libtarzan.a
+$(O)/rc_%.o: $(GEN)/rc_%.c $(A)/rt/recomp.h
+	@mkdir -p $(O) && $(SYM_CC) $(FL) -w -c $< -o $@
+$(O)/%.o: $(A)/rt/%.c $(wildcard $(A)/rt/*.h)
+	@mkdir -p $(O) && $(SYM_CC) $(FL) -Wall -c $< -o $@
+$(O)/libtarzan.a: $(OBJ)
+	rm -f $@ && $(SYM_AR) rcs $@ $^

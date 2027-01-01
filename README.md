@@ -38,7 +38,7 @@ Settings → Applications → Installation settings. `make` on its own lists eve
 
 ```
 apps/          15 apps: SSH, maps, radio, torrents, documents, notes, weather, …
-games/         15 games: ports as recipes, plus two builds of Bounce from your own copy
+games/         16 games: ports as recipes, plus two builds of Bounce from your own copy
 game-mods/     gamepad support for commercial Symbian games
 firmware/      web editor for .fpsx firmware, command line tools, restyled lock screen, research notes
 common/        modules shared by the apps and games: gamepads, brightness, widgets, vibration, …
@@ -61,8 +61,8 @@ Compass, Torch, Landscape Brightness. Details and a picture of each in [apps/](a
 ### Games
 
 Super Mario 64, Mario Kart 64, Ocarina of Time, Paper Mario, GoldenEye 007, Super Mario Bros., Crash Bandicoot 1 and 2,
-Half-Life, Quake II, Quake III Arena, Need For Speed II SE, Tomb Raider, Bounce Boing Voyage and an endless
-Bounce. Each needs your own copy of the game. Details and measured frame rates in [games/](games/README.md).
+Half-Life, Quake II, Quake III Arena, Need For Speed II SE, Tomb Raider, Disney's Tarzan, Bounce Boing Voyage and an
+endless Bounce. Each needs your own copy of the game. Details and measured frame rates in [games/](games/README.md).
 
 ### Firmware
 
@@ -76,5 +76,5 @@ Our own code is [MIT](LICENSE). Some folders are under GPL or another licence in
 and the ports that follow the original project's licence.
 [LICENSING.md](LICENSING.md) lists every folder, every third party, and why some ports are stored as line-by-line deltas.
 
-This is a hobby project with no connection to Nokia, Nintendo, Sony, Activision, id Software, Valve, Electronic Arts or
+This is a hobby project with no connection to Nokia, Nintendo, Sony, Disney, Activision, id Software, Valve, Electronic Arts or
 any other company named here. Product names and logos belong to their owners and only say what works with what.
